@@ -1,4 +1,7 @@
+import { t } from '../i18n/pt'
+import { signature } from '../parts/savedBuild'
 import { Storage } from '../services/Storage'
+import { READY_SETS, type ReadySet } from '../sets/sets'
 import type { SavedBuild, Workshop } from '../Workshop'
 
 /**
@@ -47,6 +50,35 @@ export class FreeMode {
     this.workshop.load(build)
     this.workshop.toast(`"${name}" carregada.`)
     return true
+  }
+
+  /**
+   * Põe uma máquina pronta na mesa, já funcionando. A máquina que estava nela é
+   * guardada antes, se ainda não estiver: ninguém pediu para apagá-la.
+   */
+  openReady(set: ReadySet): boolean {
+    this.enter()
+    const kept = this.keepCurrent()
+    if (kept === false) {
+      this.workshop.toast(t.prontas.semEspaco)
+      return false
+    }
+    this.workshop.load({ ...this.workshop.serialize(set.titulo), parts: set.parts, driverAngle: 0 })
+    this.workshop.setSpeed(set.speed)
+    this.workshop.setPlaying(true)
+    if (kept) this.workshop.toast(t.prontas.guardada(kept))
+    return true
+  }
+
+  /** Nome com que a máquina foi guardada, `null` se não precisava, `false` se não deu. */
+  private keepCurrent(): string | null | false {
+    const { parts } = this.workshop.serialize('')
+    // Uma peça sozinha não é uma máquina.
+    if (parts.length < 2) return null
+    const current = signature(parts)
+    if ([...READY_SETS, ...this.list()].some((known) => signature(known.parts) === current)) return null
+    const name = this.suggestName()
+    return Storage.saveBuild(this.workshop.serialize(name)) ? name : false
   }
 
   remove(name: string): void {

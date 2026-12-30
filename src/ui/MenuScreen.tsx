@@ -13,11 +13,15 @@ function canInstallOnIOS(): boolean {
 export function MenuScreen({
   onLesson,
   onFreeMode,
+  onReady,
+  onThemes,
   onClose,
   canClose,
 }: {
   onLesson: (id: string) => void
   onFreeMode: () => void
+  onReady: () => void
+  onThemes: () => void
   onClose: () => void
   canClose: boolean
 }) {
@@ -26,7 +30,7 @@ export function MenuScreen({
   const unlocked = unlockedLessons(completed, today)
 
   return (
-    <div className="tela">
+    <div className="tela vitrine">
       <div className="cartao largo">
         <div className="topo">
           <div>
@@ -52,6 +56,14 @@ export function MenuScreen({
           <button className="botao" onClick={onFreeMode}>
             <span className="icone">🧰</span>
             <span>{t.menu.modoLivre}</span>
+          </button>
+          <button className="botao" onClick={onReady}>
+            <span className="icone">🎁</span>
+            <span>{t.menu.prontas}</span>
+          </button>
+          <button className="botao" onClick={onThemes}>
+            <span className="icone">🎨</span>
+            <span>{t.menu.temas}</span>
           </button>
         </div>
 

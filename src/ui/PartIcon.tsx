@@ -62,7 +62,7 @@ function shapes(spec: PartSpec) {
   }
 }
 
-function Gear({ teeth, color }: { teeth: number; color: string }) {
+export function Gear({ teeth, color }: { teeth: number; color: string }) {
   const points = gearOutline(teeth)
     .map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`)
     .join(' ')
@@ -91,7 +91,7 @@ function Rack({ teeth }: { teeth: number }) {
   )
 }
 
-function Pulley({ radius }: { radius: number }) {
+export function Pulley({ radius }: { radius: number }) {
   return (
     <>
       <circle r={radius * 1.12} fill={COLORS.pulley} />

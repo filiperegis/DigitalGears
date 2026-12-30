@@ -7,7 +7,8 @@ export function Toast({ message, messageKey }: { message: string | null; message
   useEffect(() => {
     if (!message) return
     setVisible(true)
-    const timer = window.setTimeout(() => setVisible(false), 2600)
+    // Frase comprida fica mais tempo: quem lê está aprendendo a ler depressa.
+    const timer = window.setTimeout(() => setVisible(false), Math.max(2600, message.length * 80))
     return () => window.clearTimeout(timer)
   }, [message, messageKey])
 

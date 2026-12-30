@@ -109,8 +109,10 @@ src/
     KinematicSolver.ts  propagação de razão + detecção de travamento
     assembly.ts         peças, conexões, fase
     placement.ts        colisão, encaixe (snapping), correias, correntes e curso
-  scene/        SceneManager (luz, loop, enquadramento), CameraRig, Grid, PartViews
-  parts/        geometria procedural das engrenagens, correias, catálogo
+  scene/        SceneManager (luz, loop, enquadramento), CameraRig, PartViews
+    themes/             um arquivo por tema: a mesa e o que existe em volta
+  parts/        geometria procedural das engrenagens, correias, catálogo, máquina salva
+  sets/         as máquinas prontas, com pergunta e resposta
   input/        PointerController (gestos de toque e mouse)
   ui/           React: controles, paleta, painel de lição, paywall, diálogos
   modes/        FreeMode (salvar/abrir, rascunho automático) e LessonMode
@@ -121,6 +123,31 @@ src/
 A fronteira que sustenta o resto: **`model/` não importa Three.js.** É por isso
 que o solver — a parte onde um bug não aparece a olho nu — roda em teste sem
 navegador.
+
+## Temas
+
+Oficina, Espaço, Castelo e Fundo do mar. Cada tema é uma função que devolve um
+`Scenery` ([kit.ts](src/scene/themes/kit.ts)): a mesa, o cenário, a luz e o que se move.
+O modelo não sabe que temas existem, então trocar de tema não mexe na máquina.
+
+Quase tudo é gerado por código. As exceções são as fotos do Espaço, em
+[src/assets/temas](src/assets/temas), reduzidas e com as bordas esmaecidas:
+
+| Arquivo | Origem | Crédito |
+|---|---|---|
+| `plutao` (tampo) | PIA19952, sonda New Horizons | NASA/Johns Hopkins APL/Southwest Research Institute |
+| `caronte` | PIA19968, sonda New Horizons | NASA/Johns Hopkins APL/Southwest Research Institute |
+| `galaxia-barrada`, `galaxia-rodamoinho`, `galaxia-espiral` | Hubble: GSFC e002154, e001925 e NGC 4639 | NASA/ESA/STScI |
+| `galaxia-sombrero` | PIA15226, Hubble | NASA/STScI/AURA |
+| `nebulosa` | Carina, James Webb | NASA/ESA/CSA/STScI |
+
+## Máquinas prontas
+
+Ficam em [sets.ts](src/sets/sets.ts), descritas por relações ("engrenada nesta, a 90°") e
+não por coordenadas. Os testes montam cada uma, conferem que tudo cabe, se move e não
+trava, e conferem os números que aparecem nas respostas.
+
+Abrir uma delas guarda antes a máquina que estava na mesa, se ela ainda não estiver salva.
 
 ## Gestos
 
@@ -160,6 +187,8 @@ resto do app só depende da interface `EntitlementService`.
 
 ## Pendências conhecidas
 
+- **Torres do castelo:** são só cenário. Uma cremalheira a 45° que saia da mesa bem pela
+  quina atravessa a torre.
 - **Peça cônica:** implementada no modelo, mas fora da paleta e das lições.
 - **Inércia e sensibilidade do giro:** ajustadas em emulação de iPad Mini. Os
   números ficam no topo de [CameraRig.ts](src/scene/CameraRig.ts).

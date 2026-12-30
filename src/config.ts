@@ -109,6 +109,10 @@ export const COLORS = {
   jam: '#ff8a80',
 } as const
 
+/** Cenários em volta da mesa, na ordem em que aparecem para escolher. */
+export const THEMES = ['oficina', 'espaco', 'castelo', 'mar'] as const
+export type ThemeId = (typeof THEMES)[number]
+
 /** Chaves do localStorage. */
 export const STORAGE_KEYS = {
   unlocked: 'digitalgears.unlocked',

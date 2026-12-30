@@ -32,6 +32,11 @@ O uso principal é um **iPad Mini (A17 Pro) no dedo**; o computador é secundár
   atributo `data-borda` (ver `src/ui/useInsets.ts`), senão a mesa fica centralizada atrás dele.
 - Durante o arrasto as views são movidas, não refeitas. Se a aparência de uma peça passar a
   depender de um dado novo, inclua-o em `signatureOf` (`PartViews.ts`).
+- Tema (`src/scene/themes/`): superfície em y = 0; nada acima dela sobre a mesa, e nas laterais só
+  nos cantos, porque a cremalheira passa da borda. O relevo perto da mesa fica abaixo da linha da
+  câmera mais baixa. Material do cenário é o `matte` de `kit.ts`; o das peças pesa demais na tela cheia.
+- Máquina pronta (`src/sets/sets.ts`): número citado na pergunta ou resposta precisa de teste. Um
+  8▸24 encostado num 24▸8 no mesmo andar trava, porque os dois pares de rodas se tocam.
 - Mudou o formato de `SavedBuild`? Há máquinas salvas no iPad: mantenha a leitura do antigo.
 
 ## Verificar e publicar

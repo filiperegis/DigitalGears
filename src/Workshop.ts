@@ -4,19 +4,11 @@ import {
   GEAR_THICKNESS,
   RACK_BACK,
   RACK_GUIDE,
-  RACK_SIZES,
   SAVE_FORMAT_VERSION,
   TABLE_HALF,
+  type ThemeId,
 } from './config'
 import {
-  addBelt,
-  addBevelGear,
-  addChain,
-  addCompoundGear,
-  addGearPulley,
-  addPulley,
-  addRack,
-  addSpurGear,
   attachCrank,
   canHoldCrank,
   findCrank,
@@ -54,10 +46,13 @@ import {
 import { createAssembly, type Assembly, type PartId, type PlacedPart, type Wheel } from './model/types'
 import type { Vec2 } from './model/vec'
 import { specFootprint, type PartSpec } from './parts/partCatalog'
+import { addPart, restore, type SavedBuild, type SavedPart } from './parts/savedBuild'
 import { PartViews } from './scene/PartViews'
 import { SceneManager } from './scene/SceneManager'
 import { audio } from './services/audio'
 import { t } from './i18n/pt'
+
+export type { SavedBuild, SavedPart }
 
 export type Tool = 'move' | 'crank' | LinkKind | 'delete'
 
@@ -78,32 +73,6 @@ export interface WorkshopState {
   /** Mensagem curta para o toast. */
   message: string | null
   messageKey: number
-}
-
-export interface SavedPart {
-  id: PartId
-  kind: PlacedPart['kind']
-  x: number
-  z: number
-  level: number
-  teeth?: number
-  smallTeeth?: number
-  outTeeth?: number
-  radius?: number
-  color?: string
-  ends?: [PartId, PartId]
-  endWheels?: [number, number]
-  angle?: number
-  mountedOn?: PartId
-  outAxisAngle?: number
-}
-
-export interface SavedBuild {
-  v: number
-  name: string
-  savedAt: number
-  parts: SavedPart[]
-  driverAngle: number
 }
 
 /** Com que rapidez a manivela chega à velocidade pedida (1/s). */
@@ -170,8 +139,8 @@ export class Workshop {
   /** Chamado sempre que a montagem muda — as lições usam para testar o objetivo. */
   onAssemblyChanged: (() => void) | null = null
 
-  constructor(container: HTMLElement) {
-    this.scene = new SceneManager(container)
+  constructor(container: HTMLElement, theme: ThemeId = 'oficina') {
+    this.scene = new SceneManager(container, theme)
     this.views = new PartViews(this.scene.scene)
     this.scene.machinePoints = () => this.pointsOf(this.assembly.parts.values())
     this.scene.frameOn('maquina', false)
@@ -361,23 +330,7 @@ export class Workshop {
     level = 0,
     options: { locked?: boolean; marker?: PlacedPart['marker'] } = {},
   ): PlacedPart {
-    const part = (() => {
-      switch (spec.kind) {
-        case 'spur':
-          return addSpurGear(this.assembly, position, spec.teeth, level)
-        case 'compound':
-          return addCompoundGear(this.assembly, position, spec.bottomTeeth, spec.topTeeth, level)
-        case 'bevel':
-          return addBevelGear(this.assembly, position, spec.inTeeth, spec.outTeeth)
-        case 'pulley':
-          return addPulley(this.assembly, position, spec.radius, level)
-        case 'gearPulley':
-          return addGearPulley(this.assembly, position, spec.teeth, spec.pulleyRadius, level)
-        case 'rack':
-          return addRack(this.assembly, position, spec.teeth, spec.angle, level)
-      }
-    })()
-
+    const part = addPart(this.assembly, spec, position, level)
     if (options.locked) part.locked = true
     if (options.marker) part.marker = options.marker
     return part
@@ -746,41 +699,8 @@ export class Workshop {
   }
 
   load(build: SavedBuild): void {
-    for (const partId of [...this.assembly.parts.keys()]) removePart(this.assembly, partId)
     resetIds()
-    this.assembly.driverAngle = build.driverAngle ?? 0
-
-    // Ids antigos → ids novos, para as correias e a manivela reencontrarem as peças.
-    const remap = new Map<PartId, PartId>()
-
-    for (const saved of build.parts) {
-      if (saved.kind === 'belt' || saved.kind === 'crank') continue
-      const spec = specOf(saved)
-      if (!spec) continue
-      const part = this.createPart(spec, { x: saved.x, z: saved.z }, saved.level)
-      if (saved.color) part.color = saved.color
-      remap.set(saved.id, part.id)
-    }
-
-    for (const saved of build.parts) {
-      if ((saved.kind !== 'belt' && saved.kind !== 'chain') || !saved.ends) continue
-      const a = remap.get(saved.ends[0])
-      const b = remap.get(saved.ends[1])
-      if (!a || !b) continue
-      // Máquinas antigas podem ter correias que hoje seriam recusadas: ficam como
-      // foram montadas, em vez de a criança perder a peça.
-      const link = tryLink(this.assembly, saved.kind, a, b, saved.endWheels)
-      if (typeof link !== 'string') continue
-      if (saved.kind === 'chain') addChain(this.assembly, a, b, saved.endWheels)
-      else addBelt(this.assembly, a, b)
-    }
-
-    for (const saved of build.parts) {
-      if (saved.kind !== 'crank' || !saved.mountedOn) continue
-      const target = remap.get(saved.mountedOn)
-      if (target) attachCrank(this.assembly, target)
-    }
-
+    restore(this.assembly, build)
     this.direction = 1
     this.patch({ selectedPartId: null, canTurn: false, linkAnchor: null, playing: false, tool: 'move' })
     this.resolve()
@@ -791,29 +711,6 @@ export class Workshop {
     this.views.dispose()
     this.scene.dispose()
     this.listeners.clear()
-  }
-}
-
-function specOf(saved: SavedPart): PartSpec | null {
-  switch (saved.kind) {
-    case 'spur':
-      return { kind: 'spur', teeth: saved.teeth ?? 12 }
-    case 'compound':
-      return { kind: 'compound', bottomTeeth: saved.teeth ?? 24, topTeeth: saved.smallTeeth ?? 8 }
-    case 'bevel':
-      return { kind: 'bevel', inTeeth: saved.teeth ?? 16, outTeeth: saved.outTeeth ?? 16 }
-    case 'pulley':
-      return { kind: 'pulley', radius: saved.radius ?? pitchRadius(12) }
-    case 'gearPulley':
-      return {
-        kind: 'gearPulley',
-        teeth: saved.teeth ?? 12,
-        pulleyRadius: saved.radius ?? pitchRadius(8),
-      }
-    case 'rack':
-      return { kind: 'rack', teeth: saved.teeth ?? RACK_SIZES[0].teeth, angle: saved.angle }
-    default:
-      return null
   }
 }
 

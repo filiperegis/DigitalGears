@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ThemeId } from '../config'
 import { t } from '../i18n/pt'
 import { PointerController } from '../input/PointerController'
 import { FreeMode } from '../modes/FreeMode'
@@ -7,6 +8,7 @@ import type { PaletteItem } from '../parts/partCatalog'
 import { audio } from '../services/audio'
 import { entitlement } from '../services/EntitlementService'
 import { Storage } from '../services/Storage'
+import type { ReadySet } from '../sets/sets'
 import { Workshop, type SavedBuild, type Tool, type WorkshopState } from '../Workshop'
 import { BuildsDialog } from './BuildsDialog'
 import { FrameButton, MainMenu, PlayBar, ToolBar, TurnButton } from './HUD'
@@ -15,6 +17,8 @@ import { MenuScreen } from './MenuScreen'
 import { Palette } from './Palette'
 import { Paywall } from './Paywall'
 import { Toast } from './Toast'
+import { ReadyPanel, ReadySetsDialog } from './ReadySets'
+import { ThemesDialog } from './ThemesDialog'
 import { useAutoUpdate } from './useAutoUpdate'
 import { useInsets } from './useInsets'
 
@@ -36,8 +40,11 @@ export function App() {
   const [screen, setScreen] = useState<Screen>('menu')
   const [mode, setMode] = useState<Mode>('free')
   const [lessonState, setLessonState] = useState<LessonState | null>(null)
-  const [dialog, setDialog] = useState<'save' | 'open' | null>(null)
+  const [dialog, setDialog] = useState<'save' | 'open' | 'ready' | 'themes' | null>(null)
   const [builds, setBuilds] = useState<SavedBuild[]>([])
+  const [readySet, setReadySet] = useState<ReadySet | null>(null)
+  const [readyOpen, setReadyOpen] = useState(false)
+  const [theme, setTheme] = useState(() => Storage.settings().theme)
   const [soundOn, setSoundOn] = useState(() => Storage.settings().soundOn)
   const [lessonOpen, setLessonOpen] = useState(true)
 
@@ -49,7 +56,7 @@ export function App() {
   useEffect(() => {
     if (!unlocked || !container.current || workshopRef.current) return
 
-    const workshop = new Workshop(container.current)
+    const workshop = new Workshop(container.current, Storage.settings().theme)
     const lessons = new LessonMode(workshop)
     const free = new FreeMode(workshop)
 
@@ -110,8 +117,27 @@ export function App() {
     setScreen('play')
   }, [])
 
+  const openReady = useCallback((set: ReadySet) => {
+    lessonModeRef.current?.exit()
+    if (freeModeRef.current?.openReady(set)) setReadySet(set)
+    // Recolhido: a primeira coisa a ver é a máquina andando, com a pergunta em cima.
+    setReadyOpen(false)
+    setLessonState(null)
+    setMode('free')
+    setScreen('play')
+    setDialog(null)
+  }, [])
+
+  const chooseTheme = useCallback((next: ThemeId) => {
+    workshopRef.current?.scene.setTheme(next)
+    Storage.saveSettings({ ...Storage.settings(), theme: next })
+    setTheme(next)
+    setDialog(null)
+  }, [])
+
   const pickPart = useCallback((item: PaletteItem) => {
     setLessonOpen(false)
+    setReadyOpen(false)
     const created = workshopRef.current?.spawn(item.spec)
     if (created) audio.click(700)
   }, [])
@@ -134,6 +160,11 @@ export function App() {
     if (next) audio.click()
   }
 
+  function collapsePanels() {
+    setLessonOpen(false)
+    setReadyOpen(false)
+  }
+
   function openDialog(kind: 'save' | 'open') {
     setBuilds(freeModeRef.current?.list() ?? [])
     setDialog(kind)
@@ -154,7 +185,7 @@ export function App() {
   return (
     <>
       {/* O primeiro toque na mesa recolhe o enunciado: a tela passa a ser dela. */}
-      <div className="palco" ref={container} onPointerDown={() => setLessonOpen(false)} />
+      <div className="palco" ref={container} onPointerDown={collapsePanels} />
 
       {ready && workshop && state && screen === 'play' && (
         <div className={`ui ${state.dragging ? 'arrastando' : ''}`} ref={ui}>
@@ -165,8 +196,13 @@ export function App() {
               actions={{
                 onMenu: () => setScreen('menu'),
                 onToggleSound: toggleSound,
+                onThemes: () => setDialog('themes'),
                 ...(mode === 'free' && {
-                  onClear: () => workshop.clear(),
+                  onReady: () => setDialog('ready'),
+                  onClear: () => {
+                    setReadySet(null)
+                    workshop.clear()
+                  },
                   onSave: () => openDialog('save'),
                   onOpen: () => openDialog('open'),
                 }),
@@ -189,6 +225,15 @@ export function App() {
                   if (next) openLesson(next.id)
                 }}
                 onExit={() => setScreen('menu')}
+              />
+            )}
+            {mode === 'free' && readySet && state.partCount > 0 && (
+              <ReadyPanel
+                key={readySet.id}
+                set={readySet}
+                open={readyOpen}
+                onOpen={setReadyOpen}
+                onOthers={() => setDialog('ready')}
               />
             )}
             {state.jammed && !(mode === 'lesson' && lessonOpen) && (
@@ -229,16 +274,22 @@ export function App() {
 
       {state && <Toast message={state.message} messageKey={state.messageKey} />}
 
-      {screen === 'menu' && (
+      {screen === 'menu' && dialog === null && (
         <MenuScreen
           onLesson={openLesson}
           onFreeMode={openFreeMode}
+          onReady={() => setDialog('ready')}
+          onThemes={() => setDialog('themes')}
           onClose={() => setScreen('play')}
           canClose={ready && (mode === 'free' ? true : lessonState !== null)}
         />
       )}
 
-      {dialog && (
+      {dialog === 'themes' && <ThemesDialog current={theme} onChoose={chooseTheme} onClose={() => setDialog(null)} />}
+
+      {dialog === 'ready' && <ReadySetsDialog onChoose={openReady} onClose={() => setDialog(null)} />}
+
+      {(dialog === 'save' || dialog === 'open') && (
         <BuildsDialog
           mode={dialog}
           builds={builds}
@@ -249,6 +300,7 @@ export function App() {
           }}
           onOpen={(name) => {
             freeModeRef.current?.open(name)
+            setReadySet(null)
             setDialog(null)
           }}
           onDelete={(name) => {

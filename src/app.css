@@ -216,7 +216,10 @@ button:disabled {
   top: 0;
   left: 60px;
   z-index: 10;
-  width: 220px;
+  width: 230px;
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  touch-action: pan-y;
   padding: 6px;
   display: grid;
   background: var(--papel);
@@ -584,7 +587,7 @@ button:disabled {
 
 .etiqueta {
   min-height: 44px;
-  padding: 0 18px;
+  padding: 6px 18px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -604,6 +607,11 @@ button:disabled {
   background: linear-gradient(160deg, #eaf4fb 0%, #d6e9f7 100%);
   overflow-y: auto;
   touch-action: pan-y;
+}
+
+/* Aberta sobre a mesa: o tema escolhido aparece em volta do cartão. */
+.tela.vitrine {
+  background: rgba(16, 34, 54, 0.42);
 }
 
 .cartao {
@@ -775,4 +783,88 @@ button:disabled {
 .campo:focus {
   outline: none;
   border-color: var(--azul);
+}
+
+/* ------------------------------------------------- temas e máquinas prontas */
+
+.temas,
+.prontas {
+  display: grid;
+  gap: 12px;
+}
+
+.temas {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.prontas {
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+
+.tema,
+.pronta {
+  background: var(--papel-morno);
+  box-shadow: none;
+  text-align: left;
+}
+
+.tema {
+  padding: 6px 6px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.tema img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 8px;
+  border-radius: 13px;
+}
+
+.tema[aria-pressed='true'] {
+  outline: 3px solid var(--azul-escuro);
+}
+
+.pronta {
+  padding: 8px 14px 8px 8px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.planta {
+  flex: 0 0 auto;
+  width: 112px;
+  height: 84px;
+  padding: 5px;
+  background: var(--papel);
+  border-radius: 13px;
+}
+
+.tema .titulo,
+.pronta .titulo {
+  display: block;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.tema .titulo,
+.tema .meta {
+  padding: 0 8px;
+}
+
+.tema .meta,
+.pronta .meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--tinta-suave);
+}
+
+.creditos {
+  margin: 16px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--tinta-suave);
 }

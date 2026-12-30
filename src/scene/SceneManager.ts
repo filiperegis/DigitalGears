@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { COLORS, TABLE_HALF } from '../config'
+import { TABLE_HALF, type ThemeId } from '../config'
 import { CameraRig, type Insets } from './CameraRig'
-import { createTable } from './Grid'
+import { SCENERIES } from './themes'
+import { discard, type Scenery } from './themes/kit'
 
 /** Maior passo de tempo aceito num frame — evita salto ao voltar de outra aba. */
 const MAX_DELTA = 1 / 20
@@ -15,6 +16,9 @@ export class SceneManager {
   readonly renderer: THREE.WebGLRenderer
   readonly rig = new CameraRig()
 
+  private readonly sun = new THREE.DirectionalLight()
+  private scenery: Scenery | null = null
+  private theme: ThemeId | null = null
   private frame = 0
   private lastTime = 0
   private framing: Framing = null
@@ -24,9 +28,10 @@ export class SceneManager {
   /** Pontos que a máquina montada ocupa; quem sabe disso é o Workshop. */
   machinePoints: () => THREE.Vector3[] = () => []
 
-  constructor(private readonly container: HTMLElement) {
-    this.scene.background = new THREE.Color(COLORS.background)
-
+  constructor(
+    private readonly container: HTMLElement,
+    theme: ThemeId,
+  ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
@@ -37,7 +42,7 @@ export class SceneManager {
     container.appendChild(this.renderer.domElement)
 
     this.setupLights()
-    this.scene.add(createTable())
+    this.setTheme(theme)
 
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
@@ -50,11 +55,10 @@ export class SceneManager {
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     const room = new RoomEnvironment()
     this.scene.environment = pmrem.fromScene(room, 0.03).texture
-    this.scene.environmentIntensity = 0.42
     room.dispose()
     pmrem.dispose()
 
-    const key = new THREE.DirectionalLight(0xfff1dc, 2.1)
+    const key = this.sun
     key.position.set(8, 16, 10)
     key.castShadow = true
     key.shadow.mapSize.set(3072, 3072)
@@ -71,6 +75,24 @@ export class SceneManager {
     this.scene.add(key)
   }
 
+  /** Troca a mesa e o que existe em volta dela. As peças não são tocadas. */
+  setTheme(theme: ThemeId): void {
+    if (theme === this.theme) return
+    this.theme = theme
+    if (this.scenery) {
+      this.scene.remove(this.scenery.group)
+      discard(this.scenery.group)
+    }
+    const scenery = SCENERIES[theme]()
+    this.scenery = scenery
+    this.scene.add(scenery.group)
+    this.scene.background = scenery.background
+    this.scene.fog = scenery.fog ?? null
+    this.scene.environmentIntensity = scenery.ambient
+    this.sun.color.set(scenery.sun.color)
+    this.sun.intensity = scenery.sun.intensity
+  }
+
   addFrameListener(listener: (dt: number) => void): void {
     this.onFrame.push(listener)
   }
@@ -82,6 +104,7 @@ export class SceneManager {
       const dt = Math.min((now - this.lastTime) / 1000, MAX_DELTA)
       this.lastTime = now
       for (const listener of this.onFrame) listener(dt)
+      this.scenery?.update?.(now / 1000)
       this.rig.update(dt)
       this.renderer.render(this.scene, this.rig.camera)
     }
@@ -149,6 +172,7 @@ export class SceneManager {
   dispose(): void {
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
+    if (this.scenery) discard(this.scenery.group)
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }

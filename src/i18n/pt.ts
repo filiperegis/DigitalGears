@@ -26,6 +26,8 @@ export const t = {
     licaoDoDia: 'Lição do dia',
     licoes: 'Lições',
     modoLivre: 'Modo livre',
+    prontas: 'Máquinas prontas',
+    temas: 'Temas',
     voltar: 'Voltar',
     concluida: 'Concluída',
     bloqueada: 'Termine a anterior',
@@ -46,6 +48,8 @@ export const t = {
     confirmarLimpar: 'Limpar tudo?',
     salvar: 'Salvar',
     abrir: 'Abrir',
+    prontas: 'Máquinas prontas',
+    temas: 'Temas',
     som: 'Som',
     ligado: 'ligado',
     desligado: 'desligado',
@@ -114,6 +118,36 @@ export const t = {
     apagar: 'Apagar',
     confirmarApagar: 'Apagar?',
     cancelar: 'Cancelar',
+  },
+
+  prontas: {
+    titulo: 'Máquinas prontas',
+    subtitulo: 'Escolha uma para ver funcionando. Depois mexa à vontade: tire, troque e invente.',
+    descubra: 'Descubra',
+    verResposta: 'Ver resposta',
+    outras: 'Outras máquinas',
+    esconder: 'Esconder a pergunta',
+    guardada: (nome: string) => `A sua máquina ficou guardada em Abrir: "${nome}".`,
+    semEspaco: 'Não consegui guardar a sua máquina. Limpe a mesa para abrir uma pronta.',
+  },
+
+  temas: {
+    titulo: 'Temas',
+    subtitulo: 'Onde vai ficar a sua oficina?',
+    nomes: {
+      oficina: 'Oficina',
+      espaco: 'Espaço',
+      castelo: 'Castelo',
+      mar: 'Fundo do mar',
+    },
+    descricoes: {
+      oficina: 'A bancada de madeira',
+      espaco: 'Um pedaço de Plutão entre galáxias',
+      castelo: 'O pátio no alto da muralha',
+      mar: 'Um templo afundado e seus peixes',
+    },
+    creditos:
+      'As fotos do Espaço são de verdade. Plutão e a lua Caronte: sonda New Horizons (NASA, Johns Hopkins APL, Southwest Research Institute). Galáxias e nebulosa: telescópios Hubble e James Webb (NASA, ESA, CSA, STScI).',
   },
 
   dicas: {

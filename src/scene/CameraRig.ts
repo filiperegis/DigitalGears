@@ -53,7 +53,7 @@ const FRAME_PADDING = 14
  * Não toca no DOM: recebe pixels e devolve uma câmera, por isso roda em teste.
  */
 export class CameraRig {
-  readonly camera = new THREE.PerspectiveCamera(45, 1, 0.1, 250)
+  readonly camera = new THREE.PerspectiveCamera(45, 1, 0.1, 600)
 
   private view: CameraView = { x: 0, z: 0, azimuth: 0, polar: HOME_POLAR, distance: 30 }
   private width = 1

@@ -1,4 +1,4 @@
-import { SAVE_FORMAT_VERSION, STORAGE_KEYS } from '../config'
+import { SAVE_FORMAT_VERSION, STORAGE_KEYS, THEMES, type ThemeId } from '../config'
 import type { SavedBuild } from '../Workshop'
 
 /**
@@ -27,9 +27,10 @@ function write(key: string, value: unknown): boolean {
 
 export interface Settings {
   soundOn: boolean
+  theme: ThemeId
 }
 
-const DEFAULT_SETTINGS: Settings = { soundOn: true }
+const DEFAULT_SETTINGS: Settings = { soundOn: true, theme: 'oficina' }
 
 export const Storage = {
   // -- compra -----------------------------------------------------------------
@@ -84,7 +85,10 @@ export const Storage = {
 
   // -- preferências ------------------------------------------------------------
   settings(): Settings {
-    return { ...DEFAULT_SETTINGS, ...read<Partial<Settings>>(STORAGE_KEYS.settings, {}) }
+    const settings = { ...DEFAULT_SETTINGS, ...read<Partial<Settings>>(STORAGE_KEYS.settings, {}) }
+    // Um tema que deixou de existir não pode impedir o app de abrir.
+    if (!THEMES.includes(settings.theme)) settings.theme = DEFAULT_SETTINGS.theme
+    return settings
   },
   saveSettings(settings: Settings): void {
     write(STORAGE_KEYS.settings, settings)

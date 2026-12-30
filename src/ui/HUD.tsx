@@ -32,6 +32,8 @@ const TOOLS: Record<Tool, { icon: ReactNode; label: string }> = {
 export interface MainMenuActions {
   onMenu: () => void
   onToggleSound: () => void
+  onThemes: () => void
+  onReady?: () => void
   onClear?: () => void
   onSave?: () => void
   onOpen?: () => void
@@ -81,6 +83,11 @@ export function MainMenu({
           <button className="menu-item" onClick={run(actions.onMenu)}>
             <span className="icone">🏠</span> {t.hud.menuPrincipal}
           </button>
+          {actions.onReady && (
+            <button className="menu-item" onClick={run(actions.onReady)}>
+              <span className="icone">🎁</span> {t.hud.prontas}
+            </button>
+          )}
           {actions.onSave && (
             <button className="menu-item" onClick={run(actions.onSave)} disabled={empty}>
               <span className="icone">💾</span> {t.hud.salvar}
@@ -101,6 +108,9 @@ export function MainMenu({
               <span className="icone">🧹</span> {t.hud.limpar}
             </ConfirmButton>
           )}
+          <button className="menu-item" onClick={run(actions.onThemes)}>
+            <span className="icone">🎨</span> {t.hud.temas}
+          </button>
           <button className="menu-item" onClick={actions.onToggleSound} aria-pressed={soundOn}>
             <span className="icone">{soundOn ? '🔊' : '🔇'}</span> {t.hud.som}{' '}
             {soundOn ? t.hud.ligado : t.hud.desligado}
