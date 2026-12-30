@@ -1,6 +1,5 @@
-import { COLORS, GEAR_THICKNESS, MESH_TOLERANCE, OVERLAP_EPSILON, SNAP_TOLERANCE } from '../config'
-import { meshDistance, meshPhaseAngle, pitchRadius } from './meshing'
-import { connectedComponent } from './KinematicSolver'
+import { BELT_LANES, COLORS, GEAR_THICKNESS, MESH_TOLERANCE } from '../config'
+import { angleDelta, meshDistance, meshPhaseAngle, meshPhaseOffset, pitchRadius } from './meshing'
 import {
   createBody,
   type Assembly,
@@ -10,7 +9,7 @@ import {
   type PlacedPart,
   type Wheel,
 } from './types'
-import { angleBetween, dist2, normalize2, pointAtAngle, scale2, sub2, AXIS_UP, type Vec2, type Vec3 } from './vec'
+import { dist2, AXIS_UP, type Vec2, type Vec3 } from './vec'
 
 /**
  * Altura de um "andar" de engrenagens. Compound liga o andar 0 ao andar 1.
@@ -25,6 +24,11 @@ export const LEVEL_HEIGHT = GEAR_THICKNESS + 1.1
 /** Y do centro de uma engrenagem no andar dado. */
 export function levelHeight(level: number): number {
   return GEAR_THICKNESS / 2 + level * LEVEL_HEIGHT
+}
+
+/** Andar em que a roda está. */
+export function levelOfWheel(wheel: Wheel): number {
+  return Math.round((wheel.height - GEAR_THICKNESS / 2) / LEVEL_HEIGHT)
 }
 
 let nextId = 1
@@ -182,7 +186,7 @@ export function addGearPulley(
 }
 
 /** A roda de polia de uma peça — 'pulley' tem uma só, 'gearPulley' tem a de cima. */
-function pulleyWheel(part: PlacedPart): Wheel | undefined {
+export function pulleyWheel(part: PlacedPart): Wheel | undefined {
   return part.wheels.find((w) => w.kind === 'pulley')
 }
 
@@ -190,8 +194,15 @@ function pulleyWheel(part: PlacedPart): Wheel | undefined {
  * Correia entre duas polias (ou entre as polias de duas peças gear+polia).
  * Tangentes externas ⇒ as duas giram no MESMO sentido (ao contrário do
  * engrenamento, que sempre inverte).
+ *
+ * Não confere se a correia tem caminho livre: quem faz isso é `tryBelt`.
  */
-export function addBelt(assembly: Assembly, pulleyA: PartId, pulleyB: PartId): PlacedPart | null {
+export function addBelt(
+  assembly: Assembly,
+  pulleyA: PartId,
+  pulleyB: PartId,
+  lane?: number,
+): PlacedPart | null {
   const a = assembly.parts.get(pulleyA)
   const b = assembly.parts.get(pulleyB)
   if (!a || !b || a.id === b.id) return null
@@ -199,6 +210,9 @@ export function addBelt(assembly: Assembly, pulleyA: PartId, pulleyB: PartId): P
   const wb = pulleyWheel(b)
   if (!wa || !wb) return null
   if (findBelt(assembly, pulleyA, pulleyB)) return null
+
+  const used = [...beltsOf(assembly, pulleyA), ...beltsOf(assembly, pulleyB)].map((p) => p.lane)
+  const free = BELT_LANES.findIndex((_, i) => !used.includes(i))
 
   connect(assembly, wa.bodyId, wb.bodyId, 'belt', wa.radius / wb.radius)
 
@@ -210,9 +224,15 @@ export function addBelt(assembly: Assembly, pulleyA: PartId, pulleyB: PartId): P
     wheels: [],
     color: COLORS.belt,
     ends: [pulleyA, pulleyB],
+    lane: lane ?? Math.max(free, 0),
   }
   assembly.parts.set(part.id, part)
   return part
+}
+
+/** Correias presas a esta peça. */
+export function beltsOf(assembly: Assembly, partId: PartId): PlacedPart[] {
+  return [...assembly.parts.values()].filter((p) => p.kind === 'belt' && p.ends?.includes(partId))
 }
 
 export function findBelt(assembly: Assembly, a: PartId, b: PartId): PlacedPart | undefined {
@@ -277,6 +297,19 @@ export function removePart(assembly: Assembly, partId: PartId): void {
     if (dependsOnIt) removePart(assembly, other.id)
   }
 
+  // A correia não tem corpo próprio: sem isto ela sumia da mesa, mas continuava
+  // transmitindo movimento.
+  if (part.kind === 'belt' && part.ends) {
+    const bodies = part.ends.map((id) => {
+      const end = assembly.parts.get(id)
+      return end && pulleyWheel(end)?.bodyId
+    })
+    for (const [cid, c] of assembly.connections) {
+      if (c.kind === 'belt' && bodies.includes(c.a) && bodies.includes(c.b)) assembly.connections.delete(cid)
+    }
+  }
+  if (part.kind === 'crank') assembly.driverBodyId = null
+
   for (const bodyId of part.bodies) {
     assembly.bodies.delete(bodyId)
     for (const [cid, c] of assembly.connections) {
@@ -325,10 +358,13 @@ export function disconnectMeshes(assembly: Assembly, partId: PartId): void {
  * É o único caminho de engrenamento do app. Antes existiam dois — um ao
  * encaixar a peça e outro ao resolver a montagem — e só o primeiro aplicava a
  * fase, o que deixava dente contra dente sempre que a máquina era resolvida.
+ *
+ * `movingPartId` é a peça que está na mão: ela se acomoda às outras, e nunca o
+ * contrário.
  */
-export function syncMeshes(assembly: Assembly): void {
+export function syncMeshes(assembly: Assembly, movingPartId?: PartId): void {
   rebuildMeshConnections(assembly)
-  phaseMeshes(assembly)
+  phaseMeshes(assembly, movingPartId)
 }
 
 function* meshableWheels(
@@ -339,182 +375,6 @@ function* meshableWheels(
     if (part.id === excludePartId || part.kind === 'belt' || part.kind === 'crank') continue
     for (const w of part.wheels) yield { part, wheel: w }
   }
-}
-
-// ---------------------------------------------------------------------------
-// Encaixe (snapping)
-// ---------------------------------------------------------------------------
-
-export interface SnapResult {
-  position: Vec2
-  /** Andar em que a peça deve ficar (o encaixe é que decide a altura). */
-  level: number
-  /** true quando encostou numa engrenagem e vai engrenar. */
-  snapped: boolean
-  /** false quando a posição sobrepõe outra peça — não pode soltar aí. */
-  valid: boolean
-}
-
-/**
- * Dado o ponto onde o dedo está, decide onde a peça realmente fica.
- *
- * Gruda exatamente na distância de engrenamento, ao longo da linha dos centros.
- * O andar vem da roda alvo — arrastar uma engrenagem para perto da roda de cima
- * de uma compound a levanta sozinha.
- *
- * Detalhe que muda tudo no dedo de uma criança: o encaixe também vale quando a
- * peça é empurrada POR DENTRO da outra, e não só numa faixa estreita em volta
- * da distância certa. Empurrar uma engrenagem contra a vizinha é o gesto
- * natural; nesse caso ela é expulsa até encostar, em vez de a jogada ser
- * recusada por sobreposição.
- */
-export function computeSnap(
-  assembly: Assembly,
-  movingPartId: PartId | null,
-  movingWheels: Wheel[],
-  desired: Vec2,
-): SnapResult {
-  let bestSingle: { position: Vec2; level: number; error: number } | null = null
-  // Encaixe em dois vizinhos ao mesmo tempo tem prioridade sobre grudar só no
-  // mais próximo: ver o comentário abaixo, junto de onde ele é calculado.
-  let bestDual: { position: Vec2; level: number; error: number } | null = null
-
-  for (const own of movingWheels) {
-    if (own.kind !== 'gear') continue
-    // O andar da roda que se move é relativo ao andar base da peça.
-    const ownLevelOffset = Math.round((own.height - GEAR_THICKNESS / 2) / LEVEL_HEIGHT)
-    const candidates: { center: Vec2; radius: number; level: number }[] = []
-
-    for (const { part: other, wheel: target } of meshableWheels(assembly, movingPartId ?? '')) {
-      // Só engrenagens deitadas (kind 'gear') são alvo de encaixe: pulley não
-      // tem dente, e a roda de saída da cônica ('bevelOut') não é um disco
-      // coplanar de verdade — ver o comentário em isPlacementValid.
-      if (target.kind !== 'gear') continue
-      const targetLevel = Math.round((target.height - GEAR_THICKNESS / 2) / LEVEL_HEIGHT)
-      const required = meshDistance(own.teeth, target.teeth)
-      const d = dist2(other.position, desired)
-      // Folga positiva = ainda longe; negativa = já invadiu a vizinha.
-      // Só a folga positiva tem limite: por dentro, sempre empurra para fora.
-      const gap = d - required
-      if (gap > SNAP_TOLERANCE) continue
-
-      candidates.push({ center: other.position, radius: required, level: targetLevel - ownLevelOffset })
-
-      const error = Math.abs(gap)
-      if (bestSingle && error >= bestSingle.error) continue
-
-      const direction = d < 1e-6 ? { x: 1, z: 0 } : normalize2(sub2(desired, other.position))
-      bestSingle = {
-        position: {
-          x: other.position.x + direction.x * required,
-          z: other.position.z + direction.z * required,
-        },
-        level: targetLevel - ownLevelOffset,
-        error,
-      }
-    }
-
-    // Uma peça no meio de um trem (a segunda de duas engrenagens entre a
-    // manivela e a bandeira, por exemplo) precisa encaixar em DOIS vizinhos ao
-    // mesmo tempo. Grudar só no vizinho mais próximo deixa a outra junção
-    // sistematicamente errada por uma fração de milímetro — o suficiente para
-    // `rebuildMeshConnections` recusar aquela aresta, não importa a posição
-    // tentada. Quando dois candidatos do mesmo andar têm um ponto em comum,
-    // esse ponto SEMPRE vence o candidato de vizinho único: é o único que
-    // fecha as duas junções de verdade, mesmo quando fica uma fração a mais
-    // do dedo do que o encaixe de um lado só.
-    for (let i = 0; i < candidates.length; i++) {
-      for (let j = i + 1; j < candidates.length; j++) {
-        const a = candidates[i]
-        const b = candidates[j]
-        if (a.level !== b.level) continue
-        const point = circleIntersectionNear(a.center, a.radius, b.center, b.radius, desired)
-        if (!point) continue
-
-        const error = dist2(point, desired)
-        if (bestDual && error >= bestDual.error) continue
-        bestDual = { position: point, level: a.level, error }
-      }
-    }
-  }
-
-  const chosen = bestDual ?? bestSingle
-  const position = chosen?.position ?? desired
-  const level = chosen?.level ?? 0
-  return {
-    position,
-    level,
-    snapped: chosen !== null,
-    valid: isPlacementValid(assembly, movingPartId, movingWheels, position, level),
-  }
-}
-
-/**
- * Ponto de interseção de dois círculos mais perto de `desired`, ou `null`
- * quando os círculos estão longe demais um do outro para fazer sentido como
- * encaixe duplo.
- *
- * Quando os círculos quase se tocam mas não chegam a cruzar — o caso comum de
- * um trem quase colinear, em que o vizinho já grudado ficou um triz torto —,
- * `h` cai para 0 e o ponto retornado é o de menor erro combinado contra os
- * dois raios, em vez de não existir solução nenhuma.
- */
-function circleIntersectionNear(
-  centerA: Vec2,
-  radiusA: number,
-  centerB: Vec2,
-  radiusB: number,
-  desired: Vec2,
-): Vec2 | null {
-  const d = dist2(centerA, centerB)
-  const near = radiusA + radiusB
-  const far = Math.abs(radiusA - radiusB)
-  if (d < 1e-9 || d > near + SNAP_TOLERANCE || d < far - SNAP_TOLERANCE) return null
-
-  const a = (radiusA * radiusA - radiusB * radiusB + d * d) / (2 * d)
-  const h = Math.sqrt(Math.max(radiusA * radiusA - a * a, 0))
-
-  const dir = scale2(sub2(centerB, centerA), 1 / d)
-  const mid: Vec2 = { x: centerA.x + dir.x * a, z: centerA.z + dir.z * a }
-  const perp: Vec2 = { x: -dir.z, z: dir.x }
-
-  const p1: Vec2 = { x: mid.x + perp.x * h, z: mid.z + perp.z * h }
-  const p2: Vec2 = { x: mid.x - perp.x * h, z: mid.z - perp.z * h }
-
-  return dist2(p1, desired) <= dist2(p2, desired) ? p1 : p2
-}
-
-/** Nenhuma roda pode invadir o espaço de outra no mesmo andar. */
-export function isPlacementValid(
-  assembly: Assembly,
-  movingPartId: PartId | null,
-  movingWheels: Wheel[],
-  position: Vec2,
-  level: number,
-): boolean {
-  for (const own of movingWheels) {
-    // A roda de saída da cônica não é um disco deitado na posição da peça —
-    // ela fica de pé, deslocada para o eixo de saída (ver PartViews.buildBevel).
-    // Tratá-la como um disco coplanar aqui rejeitava o único encaixe correto
-    // entre a cônica e a engrenagem que a alimenta.
-    if (own.kind === 'bevelOut') continue
-    const ownLevelOffset = Math.round((own.height - GEAR_THICKNESS / 2) / LEVEL_HEIGHT)
-    const ownHeight = levelHeight(level + ownLevelOffset)
-
-    for (const { part: other, wheel: target } of meshableWheels(assembly, movingPartId ?? '')) {
-      if (target.kind === 'bevelOut') continue
-      if (Math.abs(target.height - ownHeight) > 1e-6) continue
-      const d = dist2(other.position, position)
-      const bothGears = own.kind === 'gear' && target.kind === 'gear'
-      // Engrenagens podem chegar até a distância de engrenamento; qualquer
-      // outro par precisa ficar afastado pelos raios externos.
-      const minimum = bothGears
-        ? meshDistance(own.teeth, target.teeth) - OVERLAP_EPSILON
-        : own.radius + target.radius + OVERLAP_EPSILON
-      if (d < minimum) return false
-    }
-  }
-  return true
 }
 
 // ---------------------------------------------------------------------------
@@ -535,8 +395,7 @@ export function movePart(assembly: Assembly, partId: PartId, position: Vec2, lev
   const part = assembly.parts.get(partId)
   if (!part) return
 
-  const baseLevel = Math.round((part.wheels[0].height - GEAR_THICKNESS / 2) / LEVEL_HEIGHT)
-  const delta = level - baseLevel
+  const delta = level - levelOfWheel(part.wheels[0])
   part.position = position
   if (delta !== 0) {
     for (const w of part.wheels) w.height += delta * LEVEL_HEIGHT
@@ -588,11 +447,12 @@ export function rebuildMeshConnections(assembly: Assembly): void {
  * junção. Como as razões são exatas, essa defasagem inicial se mantém para
  * sempre — daí só ser preciso acertar a fase quando a montagem muda.
  *
- * A fase de cada corpo é definida pelo PRIMEIRO caminho que chega nele. Uma
- * engrenagem que fecha um laço pode ficar meio dente fora naquela última
- * junção: é o limite conhecido de trens em laço e não afeta o movimento.
+ * Uma engrenagem que fecha um círculo recebe a fase por dois caminhos, que em
+ * geral não concordam. A diferença é dividida entre todas as junções do círculo:
+ * cada uma absorve um pouquinho na folga entre os dentes, em vez de a última
+ * ficar com meio dente atravessado.
  */
-export function phaseMeshes(assembly: Assembly): void {
+export function phaseMeshes(assembly: Assembly, movingPartId?: PartId): void {
   const meshEdges = [...assembly.connections.values()].filter((c) => c.kind === 'mesh' && c.mesh)
   if (meshEdges.length === 0) return
 
@@ -613,16 +473,20 @@ export function phaseMeshes(assembly: Assembly): void {
   if (assembly.driverBodyId && neighbours.has(assembly.driverBodyId)) {
     roots.push(assembly.driverBodyId)
   }
-  for (const part of assembly.parts.values()) {
+  const moving = assembly.parts.get(movingPartId ?? '')
+  const resting = [...assembly.parts.values()].filter((part) => part !== moving)
+  for (const part of moving ? [...resting, moving] : resting) {
     for (const bodyId of part.bodies) {
       if (neighbours.has(bodyId)) roots.push(bodyId)
     }
   }
 
   const visited = new Set<BodyId>()
+  const fixed = new Set<BodyId>()
   for (const root of roots) {
     if (visited.has(root)) continue
     visited.add(root)
+    fixed.add(root)
     const queue: BodyId[] = [root]
 
     while (queue.length > 0) {
@@ -639,13 +503,17 @@ export function phaseMeshes(assembly: Assembly): void {
         const childBody = assembly.bodies.get(next)
 
         if (parentPart && childPart && parentBody && childBody) {
-          childBody.angle = meshPhaseAngle(
+          const childTeeth = currentIsA ? info.bTeeth : info.aTeeth
+          const wanted = meshPhaseAngle(
             currentIsA ? info.aTeeth : info.bTeeth,
             parentBody.angle,
-            currentIsA ? info.bTeeth : info.aTeeth,
+            childTeeth,
             parentPart.position,
             childPart.position,
           )
+          // Girar um dente inteiro dá no mesmo encaixe: vai para o mais próximo,
+          // senão os raios da engrenagem saltam quando a montagem muda.
+          childBody.angle += angleDelta(0, (wanted - childBody.angle) * childTeeth) / childTeeth
           childBody.phase = childBody.angle
         }
 
@@ -654,12 +522,45 @@ export function phaseMeshes(assembly: Assembly): void {
       }
     }
   }
+
+  spreadLoopError(assembly, neighbours, fixed)
 }
 
-/** Ponto do punho da manivela, para o raycast do arrasto. */
-export function crankHandlePosition(center: Vec2, angle: number, armLength: number): Vec2 {
-  return pointAtAngle(center, angle, armLength)
-}
+/** Mínimos quadrados sobre as junções, por relaxação. Sem círculos, não faz nada. */
+function spreadLoopError(
+  assembly: Assembly,
+  neighbours: Map<BodyId, Connection[]>,
+  fixed: Set<BodyId>,
+): void {
+  const offset = (edge: Connection): number => {
+    const info = edge.mesh!
+    return meshPhaseOffset(
+      info.aTeeth,
+      assembly.bodies.get(edge.a)!.angle,
+      info.bTeeth,
+      assembly.bodies.get(edge.b)!.angle,
+      assembly.parts.get(info.aPart)!.position,
+      assembly.parts.get(info.bPart)!.position,
+    )
+  }
 
-/** Direção da mesa entre dois pontos — reexportado para o resto do app. */
-export { angleBetween, scale2, connectedComponent }
+  for (let pass = 0; pass < 400; pass++) {
+    let largest = 0
+    for (const [bodyId, edges] of neighbours) {
+      if (fixed.has(bodyId)) continue
+      let push = 0
+      let weight = 0
+      for (const edge of edges) {
+        const teeth = edge.a === bodyId ? edge.mesh!.aTeeth : edge.mesh!.bTeeth
+        push += teeth * offset(edge)
+        weight += teeth * teeth
+      }
+      const step = push / weight
+      const body = assembly.bodies.get(bodyId)!
+      body.angle -= step
+      body.phase = body.angle
+      largest = Math.max(largest, Math.abs(step))
+    }
+    if (largest < 1e-10) return
+  }
+}

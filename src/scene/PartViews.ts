@@ -1,24 +1,31 @@
 import * as THREE from 'three'
-import { COLORS, GEAR_THICKNESS } from '../config'
-import { levelHeight } from '../model/assembly'
-import { outerRadius, pitchRadius } from '../model/meshing'
+import { COLORS, SHAFT_RADIUS } from '../config'
+import { pulleyWheel } from '../model/assembly'
+import { outerRadius, pitchRadius, wheelRim } from '../model/meshing'
 import type { Assembly, PartId, PlacedPart, Wheel } from '../model/types'
-import { buildBeltGeometry } from '../parts/BeltGeometry'
+import { buildBelt, type BeltShape } from '../parts/BeltGeometry'
 import {
   bevelGearGeometry,
+  crankArmGeometry,
+  crankGripGeometry,
   gearGeometry,
-  hubGeometry,
-  hubRadius,
-  pulleyFlangeGeometry,
+  haloGeometry,
+  keyGeometry,
+  nutGeometry,
   pulleyGeometry,
-  pulleySpokeGeometry,
+  shaftGeometry,
+  sleeveGeometry,
+  standGeometry,
+  touchDiscGeometry,
 } from '../parts/GearGeometry'
 
 const UP = new THREE.Vector3(0, 1, 0)
 
 /** Comprimento do braço da manivela, em raios da peça em que está montada. */
-export const CRANK_ARM_FACTOR = 0.72
-export const CRANK_MIN_ARM = 0.9
+const CRANK_ARM_FACTOR = 0.72
+const CRANK_MIN_ARM = 0.9
+/** Quanto o eixo sobra acima da roda. */
+const SHAFT_TIP = 0.34
 
 export type HighlightKind = 'none' | 'selected' | 'invalid' | 'jam' | 'target'
 
@@ -33,12 +40,23 @@ interface PartView {
   root: THREE.Group
   rotating: RotatingPiece[]
   materials: THREE.MeshStandardMaterial[]
+  /** Formas invisíveis que recebem o toque. */
+  touch: THREE.Object3D[]
   /** Assinatura da geometria: se mudar, a view é reconstruída. */
   signature: string
-  /** Punho da manivela, para o raycast do arrasto circular. */
+  halo?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+  /** Punho da manivela, para o arrasto circular. */
   handle?: THREE.Object3D
-  armLength?: number
+  /** Correia: a textura corre junto com a polia `bodyId`. */
+  belt?: { shape: BeltShape; bodyId: string; radius: number }
 }
+
+/** Aço dos eixos e ferragens. Compartilhado: não muda de cor nem de realce. */
+const STEEL = new THREE.MeshStandardMaterial({ color: 0xc9d0d6, metalness: 1, roughness: 0.28 })
+const BRASS = new THREE.MeshStandardMaterial({ color: 0xe8bc55, metalness: 0.6, roughness: 0.35 })
+const BLACK = new THREE.MeshStandardMaterial({ color: 0x2c3138, metalness: 0, roughness: 0.6 })
+const UNSEEN = new THREE.MeshBasicMaterial({ visible: false })
+const SHARED = new Set<THREE.Material>([STEEL, BRASS, BLACK, UNSEEN])
 
 /**
  * Ponte entre o modelo e a cena: cria um Object3D por peça e, a cada frame,
@@ -47,12 +65,14 @@ interface PartView {
  * A rotação final é sempre `axisRotation(eixo, ângulo) × baseQuaternion`, onde
  * a base é a orientação de montagem da peça. É isso que permite a cônica girar
  * num eixo horizontal sem nenhum caso especial no loop.
+ *
+ * O toque não testa as malhas visíveis: as rodas têm janelas, e um dedo no vão
+ * entre dois raios precisa pegar a roda mesmo assim.
  */
 export class PartViews {
   private readonly views = new Map<PartId, PartView>()
   readonly group = new THREE.Group()
-  /** Objetos clicáveis, com userData.partId. */
-  readonly pickable: THREE.Object3D[] = []
+  private touchable: THREE.Object3D[] = []
 
   constructor(private readonly scene: THREE.Scene) {
     scene.add(this.group)
@@ -87,8 +107,7 @@ export class PartViews {
       this.group.add(view.root)
     }
 
-    this.pickable.length = 0
-    for (const view of this.views.values()) this.pickable.push(view.root)
+    this.touchable = [...this.views.values()].flatMap((view) => view.touch)
   }
 
   /** Aplica o ângulo de cada corpo. Chamado todo frame. */
@@ -99,18 +118,28 @@ export class PartViews {
         if (!body) continue
         piece.object.quaternion.setFromAxisAngle(piece.axis, body.angle).multiply(piece.base)
       }
+      if (view.belt) {
+        // A borracha anda exatamente o que a polia desenrola: não escorrega.
+        const angle = assembly.bodies.get(view.belt.bodyId)?.angle ?? 0
+        view.belt.shape.run(angle * view.belt.radius)
+      }
     }
   }
 
   setHighlight(partId: PartId, kind: HighlightKind): void {
     const view = this.views.get(partId)
     if (!view) return
-    const color = highlightColor(kind)
+    const color = HIGHLIGHT[kind]
     for (const material of view.materials) {
-      material.emissive.set(color)
-      // Fraco de propósito: o realce precisa dizer "esta aqui" sem apagar a cor
-      // da peça, que é justamente como a criança diferencia as engrenagens.
-      material.emissiveIntensity = kind === 'none' ? 0 : 0.3
+      // A cor da peça é como a criança reconhece cada engrenagem: quem mostra a
+      // seleção é o anel em volta, e só os erros tingem a peça.
+      const tint = kind === 'invalid' ? 0.5 : kind === 'jam' ? 0.25 : view.halo ? 0 : 0.3
+      material.emissive.set(color ?? 0x000000)
+      material.emissiveIntensity = color === null ? 0 : tint
+    }
+    if (view.halo) {
+      view.halo.visible = color !== null
+      if (color !== null) view.halo.material.color.set(color)
     }
   }
 
@@ -118,29 +147,17 @@ export class PartViews {
     for (const partId of this.views.keys()) this.setHighlight(partId, 'none')
   }
 
-  /** Posição do punho da manivela no mundo, e o raio do braço. */
-  crankHandle(partId: PartId): { position: THREE.Vector3; armLength: number } | null {
-    const view = this.views.get(partId)
-    if (!view?.handle || view.armLength === undefined) return null
-    const position = new THREE.Vector3()
-    view.handle.getWorldPosition(position)
-    return { position, armLength: view.armLength }
+  /** Posição do punho da manivela no mundo. */
+  crankHandle(partId: PartId): { position: THREE.Vector3 } | null {
+    const handle = this.views.get(partId)?.handle
+    return handle ? { position: handle.getWorldPosition(new THREE.Vector3()) } : null
   }
 
   /** Peça sob o ponteiro, se houver. */
-  pick(raycaster: THREE.Raycaster): { partId: PartId; role: string; point: THREE.Vector3 } | null {
-    const hits = raycaster.intersectObjects(this.pickable, true)
-    for (const hit of hits) {
-      let node: THREE.Object3D | null = hit.object
-      while (node) {
-        const partId = node.userData.partId as PartId | undefined
-        if (partId) {
-          return { partId, role: (hit.object.userData.role as string) ?? 'body', point: hit.point }
-        }
-        node = node.parent
-      }
-    }
-    return null
+  pick(raycaster: THREE.Raycaster): { partId: PartId; role: string } | null {
+    const hit = raycaster.intersectObjects(this.touchable, false)[0]
+    if (!hit) return null
+    return { partId: hit.object.userData.partId, role: hit.object.userData.role ?? 'body' }
   }
 
   dispose(): void {
@@ -153,15 +170,15 @@ export class PartViews {
 
   private disposeView(view: PartView): void {
     view.root.removeFromParent()
+    view.belt?.shape.dispose()
     view.root.traverse((node) => {
       const mesh = node as THREE.Mesh
       if (!mesh.isMesh) return
       // As geometrias dos caches de GearGeometry são de todo mundo; o resto
       // pertence a esta view e vaza memória de vídeo se não for descartado.
       if (!mesh.geometry.userData.shared) mesh.geometry.dispose()
-      const material = mesh.material
-      if (Array.isArray(material)) material.forEach((m) => m.dispose())
-      else material.dispose()
+      const material = mesh.material as THREE.Material
+      if (!SHARED.has(material)) material.dispose()
     })
   }
 
@@ -174,283 +191,157 @@ export class PartViews {
   }
 
   private buildView(assembly: Assembly, part: PlacedPart): PartView {
-    const view: PartView = { root: new THREE.Group(), rotating: [], materials: [], signature: '' }
-    view.root.userData.partId = part.id
-
-    switch (part.kind) {
-      case 'spur':
-        this.buildSpur(view, part)
-        break
-      case 'compound':
-        this.buildCompound(view, part)
-        break
-      case 'bevel':
-        this.buildBevel(view, part)
-        break
-      case 'pulley':
-        this.buildPulley(view, part)
-        break
-      case 'gearPulley':
-        this.buildGearPulley(view, part)
-        break
-      case 'belt':
-        this.buildBelt(view, assembly, part)
-        break
-      case 'crank':
-        this.buildCrank(view, assembly, part)
-        break
+    const view: PartView = {
+      root: new THREE.Group(),
+      rotating: [],
+      materials: [],
+      touch: [],
+      signature: '',
     }
+
+    if (part.kind === 'belt') this.buildBelt(view, assembly, part)
+    else if (part.kind === 'crank') this.buildCrank(view, assembly, part)
+    else this.buildWheels(view, part)
 
     if (part.marker === 'alvo') this.addFlag(view, part)
     return view
   }
 
-  /**
-   * Bandeirinha em cima da peça-alvo da lição. É o "faça ESTA girar" —
-   * mais claro para uma criança do que qualquer texto.
-   */
-  private addFlag(view: PartView, part: PlacedPart): void {
-    const top = Math.max(...part.wheels.map((w) => w.height), 0) + GEAR_THICKNESS
-    const height = 1.5
-
-    const pole = new THREE.Mesh(
-      hubGeometry(0.06, height),
-      this.material(view, COLORS.hub, { roughness: 0.6 }),
-    )
-    pole.position.y = top + height / 2
-    pole.userData.partId = part.id
-    view.root.add(pole)
-
-    const cloth = new THREE.Mesh(
-      new THREE.BoxGeometry(0.75, 0.5, 0.06),
-      this.material(view, COLORS.highlight, { roughness: 0.5, emissiveIntensity: 0 }),
-    )
-    cloth.position.set(0.4, top + height - 0.3, 0)
-    cloth.castShadow = true
-    cloth.userData.partId = part.id
-    view.root.add(cloth)
-  }
-
-  private material(
+  /** Plástico injetado colorido. */
+  private plastic(
     view: PartView,
     color: THREE.ColorRepresentation,
     extra?: THREE.MeshStandardMaterialParameters,
   ) {
-    const material = new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.42,
-      metalness: 0.06,
-      ...extra,
-    })
+    const material = new THREE.MeshStandardMaterial({ color, roughness: 0.36, metalness: 0, ...extra })
     view.materials.push(material)
     return material
   }
 
-  private buildSpur(view: PartView, part: PlacedPart): void {
-    const w = part.wheels[0]
-    const gear = new THREE.Mesh(gearGeometry(w.teeth), this.material(view, part.color))
-    gear.position.y = w.height
-    gear.castShadow = true
-    gear.receiveShadow = true
-    gear.userData.partId = part.id
-    view.root.add(gear)
-    view.rotating.push({ object: gear, bodyId: w.bodyId, base: new THREE.Quaternion(), axis: UP.clone() })
-
-    this.addAxle(view, part, [{ height: w.height, radius: hubRadius(w.teeth) }])
+  private solid(
+    parent: THREE.Object3D,
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    y = 0,
+  ): THREE.Mesh {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.position.y = y
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    parent.add(mesh)
+    return mesh
   }
 
-  private buildCompound(view: PartView, part: PlacedPart): void {
-    for (const w of part.wheels) {
-      const shade = w === part.wheels[1] ? new THREE.Color(part.color).offsetHSL(0, 0, 0.14) : part.color
-      const gear = new THREE.Mesh(gearGeometry(w.teeth), this.material(view, shade))
-      gear.position.y = w.height
-      gear.castShadow = true
-      gear.receiveShadow = true
-      gear.userData.partId = part.id
-      view.root.add(gear)
-      view.rotating.push({
-        object: gear,
-        bodyId: w.bodyId,
-        base: new THREE.Quaternion(),
-        axis: UP.clone(),
-      })
-    }
-    this.addAxle(
-      view,
-      part,
-      part.wheels.map((w) => ({ height: w.height, radius: hubRadius(w.teeth) })),
-    )
-  }
-
-  private buildBevel(view: PartView, part: PlacedPart): void {
-    const [inWheel, outWheel] = part.wheels
-    const angle = part.outAxisAngle ?? 0
-    const outAxis = new THREE.Vector3(Math.cos(angle), 0, -Math.sin(angle))
-
-    // Engrenagem de entrada: deitada na mesa, afunilando para cima.
-    const input = new THREE.Mesh(bevelGearGeometry(inWheel.teeth), this.material(view, part.color))
-    input.position.y = inWheel.height
-    input.castShadow = true
-    input.receiveShadow = true
-    input.userData.partId = part.id
-    view.root.add(input)
-    view.rotating.push({
-      object: input,
-      bodyId: inWheel.bodyId,
-      base: new THREE.Quaternion(),
-      axis: UP.clone(),
-    })
-
-    // Engrenagem de saída: em pé, num eixo horizontal. É a virada de 90°.
-    const outRadius = pitchRadius(outWheel.teeth)
-    const output = new THREE.Mesh(
-      bevelGearGeometry(outWheel.teeth),
-      this.material(view, new THREE.Color(part.color).offsetHSL(0, 0, -0.1)),
-    )
-    // O lado estreito do cone precisa olhar para dentro, na direção da entrada.
-    const base = new THREE.Quaternion().setFromUnitVectors(UP, outAxis.clone().negate())
-    output.quaternion.copy(base)
-    output.position.set(
-      Math.cos(angle) * pitchRadius(inWheel.teeth),
-      inWheel.height + outRadius,
-      -Math.sin(angle) * pitchRadius(inWheel.teeth),
-    )
-    output.castShadow = true
-    output.userData.partId = part.id
-    view.root.add(output)
-    view.rotating.push({ object: output, bodyId: outWheel.bodyId, base, axis: outAxis.clone() })
-
-    // Suporte do eixo de saída.
-    const post = new THREE.Mesh(
-      hubGeometry(0.16, inWheel.height + outRadius),
-      this.material(view, COLORS.hub, { roughness: 0.6 }),
-    )
-    post.position.set(
-      Math.cos(angle) * (pitchRadius(inWheel.teeth) + outerRadius(outWheel.teeth) * 0.55),
-      (inWheel.height + outRadius) / 2,
-      -Math.sin(angle) * (pitchRadius(inWheel.teeth) + outerRadius(outWheel.teeth) * 0.55),
-    )
-    post.castShadow = true
-    post.userData.partId = part.id
-    view.root.add(post)
-
-    this.addAxle(view, part, [{ height: inWheel.height, radius: 0.18 }])
-  }
-
-  private buildPulley(view: PartView, part: PlacedPart): void {
-    const w = part.wheels[0]
-    const group = new THREE.Group()
-    group.position.y = w.height
-
-    const drum = new THREE.Mesh(pulleyGeometry(w.radius), this.material(view, part.color))
-    drum.castShadow = true
-    drum.receiveShadow = true
-    drum.userData.partId = part.id
-    group.add(drum)
-
-    const flangeMaterial = this.material(view, new THREE.Color(part.color).offsetHSL(0, 0, -0.14))
-    for (const sign of [-1, 1]) {
-      const flange = new THREE.Mesh(pulleyFlangeGeometry(w.radius), flangeMaterial)
-      flange.position.y = (sign * GEAR_THICKNESS) / 2
-      flange.userData.partId = part.id
-      group.add(flange)
-    }
-
-    const spokes = new THREE.Mesh(
-      pulleySpokeGeometry(w.radius),
-      this.material(view, new THREE.Color(part.color).offsetHSL(0, 0, -0.32)),
-    )
-    spokes.position.y = GEAR_THICKNESS / 2
-    spokes.userData.partId = part.id
-    group.add(spokes)
-
-    view.root.add(group)
-    view.rotating.push({
-      object: group,
-      bodyId: w.bodyId,
-      base: new THREE.Quaternion(),
-      axis: UP.clone(),
-    })
-    this.addAxle(view, part, [{ height: w.height, radius: 0.16 }])
+  private touchShape(
+    view: PartView,
+    parent: THREE.Object3D,
+    partId: PartId,
+    geometry: THREE.BufferGeometry,
+    y = 0,
+  ): THREE.Mesh {
+    const mesh = new THREE.Mesh(geometry, UNSEEN)
+    mesh.position.y = y
+    mesh.userData.partId = partId
+    parent.add(mesh)
+    view.touch.push(mesh)
+    return mesh
   }
 
   /**
-   * Engrenagem embaixo (engrena normalmente) e polia em cima, no mesmo eixo —
-   * é essa peça que deixa uma correia entrar num trem de engrenagens.
+   * Toda peça de mesa: um eixo de aço, uma ou duas rodas presas nele e, quando a
+   * roda de baixo está no alto, o espaçador que a sustenta.
    */
-  private buildGearPulley(view: PartView, part: PlacedPart): void {
-    const [gear, pulley] = part.wheels
+  private buildWheels(view: PartView, part: PlacedPart): void {
+    const flat = part.wheels.filter((w) => w.kind !== 'bevelOut')
+    const bottom = flat[0]
+    const top = flat[flat.length - 1]
+    const rotor = new THREE.Group()
+    view.root.add(rotor)
+    view.rotating.push({ object: rotor, bodyId: bottom.bodyId, base: new THREE.Quaternion(), axis: UP.clone() })
 
-    const teeth = new THREE.Mesh(gearGeometry(gear.teeth), this.material(view, part.color))
-    teeth.position.y = gear.height
-    teeth.castShadow = true
-    teeth.receiveShadow = true
-    teeth.userData.partId = part.id
-    view.root.add(teeth)
-    view.rotating.push({ object: teeth, bodyId: gear.bodyId, base: new THREE.Quaternion(), axis: UP.clone() })
-
-    const drumGroup = new THREE.Group()
-    drumGroup.position.y = pulley.height
-
-    const shade = new THREE.Color(part.color).offsetHSL(0, 0, 0.14)
-    const drum = new THREE.Mesh(pulleyGeometry(pulley.radius), this.material(view, shade))
-    drum.castShadow = true
-    drum.receiveShadow = true
-    drum.userData.partId = part.id
-    drumGroup.add(drum)
-
-    const flangeMaterial = this.material(view, new THREE.Color(shade).offsetHSL(0, 0, -0.14))
-    for (const sign of [-1, 1]) {
-      const flange = new THREE.Mesh(pulleyFlangeGeometry(pulley.radius), flangeMaterial)
-      flange.position.y = (sign * GEAR_THICKNESS) / 2
-      flange.userData.partId = part.id
-      drumGroup.add(flange)
-    }
-
-    const spokes = new THREE.Mesh(
-      pulleySpokeGeometry(pulley.radius),
-      this.material(view, new THREE.Color(shade).offsetHSL(0, 0, -0.32)),
-    )
-    spokes.position.y = GEAR_THICKNESS / 2
-    spokes.userData.partId = part.id
-    drumGroup.add(spokes)
-
-    view.root.add(drumGroup)
-    view.rotating.push({
-      object: drumGroup,
-      bodyId: pulley.bodyId,
-      base: new THREE.Quaternion(),
-      axis: UP.clone(),
+    flat.forEach((wheel, i) => {
+      // A roda de cima um pouco mais clara, para as duas não virarem um borrão.
+      const color = i === 0 ? part.color : new THREE.Color(part.color).offsetHSL(0, 0, 0.1)
+      const geometry =
+        wheel.kind === 'pulley'
+          ? pulleyGeometry(wheel.radius)
+          : part.kind === 'bevel'
+            ? bevelGearGeometry(wheel.teeth)
+            : gearGeometry(wheel.teeth)
+      this.solid(rotor, geometry, this.plastic(view, color), wheel.height)
+      this.touchShape(view, view.root, part.id, touchDiscGeometry(wheelRim(wheel)), wheel.height)
     })
 
-    this.addAxle(view, part, [
-      { height: gear.height, radius: hubRadius(gear.teeth) },
-      { height: pulley.height, radius: 0.16 },
-    ])
+    if (top !== bottom) {
+      const gap = top.height - bottom.height - 0.5
+      this.solid(rotor, sleeveGeometry(gap), this.plastic(view, part.color), (top.height + bottom.height) / 2)
+    }
+
+    this.solid(rotor, shaftGeometry(top.height + SHAFT_TIP), STEEL)
+    const key = this.solid(rotor, keyGeometry(), BRASS, top.height + 0.28)
+    key.position.x = SHAFT_RADIUS + 0.03
+
+    const underside = bottom.height - 0.28
+    if (underside > 0.1) this.solid(view.root, standGeometry(underside), BLACK)
+
+    // Na altura da roda mais larga: rente à mesa, a perspectiva o descolava das
+    // peças altas.
+    const widest = flat.reduce((a, b) => (wheelRim(b) > wheelRim(a) ? b : a))
+    const halo = new THREE.Mesh(
+      haloGeometry(wheelRim(widest)),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, depthWrite: false }),
+    )
+    halo.position.y = widest.height - 0.23
+    halo.visible = false
+    view.root.add(halo)
+    view.halo = halo
+
+    if (part.kind === 'bevel') this.addBevelOutput(view, part)
+  }
+
+  /** Roda de saída da cônica: em pé, num eixo horizontal. É a virada de 90°. */
+  private addBevelOutput(view: PartView, part: PlacedPart): void {
+    const [inWheel, outWheel] = part.wheels
+    const angle = part.outAxisAngle ?? 0
+    const outAxis = new THREE.Vector3(Math.cos(angle), 0, -Math.sin(angle))
+    const y = inWheel.height + pitchRadius(outWheel.teeth)
+
+    // O lado estreito do cone precisa olhar para dentro, na direção da entrada.
+    const base = new THREE.Quaternion().setFromUnitVectors(UP, outAxis.clone().negate())
+    const output = this.solid(
+      view.root,
+      bevelGearGeometry(outWheel.teeth),
+      this.plastic(view, new THREE.Color(part.color).offsetHSL(0, 0, -0.1)),
+    )
+    output.position.copy(outAxis).multiplyScalar(pitchRadius(inWheel.teeth)).setY(y)
+    view.rotating.push({ object: output, bodyId: outWheel.bodyId, base, axis: outAxis.clone() })
+
+    const post = this.solid(view.root, standGeometry(y), BLACK)
+    post.position
+      .copy(outAxis)
+      .multiplyScalar(pitchRadius(inWheel.teeth) + outerRadius(outWheel.teeth) * 0.55)
   }
 
   private buildBelt(view: PartView, assembly: Assembly, part: PlacedPart): void {
-    if (!part.ends) return
-    const [aId, bId] = part.ends
-    const a = assembly.parts.get(aId)
-    const b = assembly.parts.get(bId)
-    const wa = a && pulleyWheelOf(a)
-    const wb = b && pulleyWheelOf(b)
+    const [a, b] = (part.ends ?? []).map((id) => assembly.parts.get(id))
+    const wa = a && pulleyWheel(a)
+    const wb = b && pulleyWheel(b)
     if (!a || !b || !wa || !wb) return
 
-    const shape = buildBeltGeometry(
+    const shape = buildBelt(
       { center: a.position, radius: wa.radius, height: wa.height },
       { center: b.position, radius: wb.radius, height: wb.height },
+      part.lane ?? 0,
     )
     if (!shape) return
 
-    const mesh = new THREE.Mesh(
+    this.solid(
+      view.root,
       shape.geometry,
-      this.material(view, part.color, { roughness: 0.6, metalness: 0 }),
+      this.plastic(view, 0xffffff, { roughness: 0.75, map: shape.texture }),
     )
-    mesh.castShadow = true
-    mesh.userData.partId = part.id
-    view.root.add(mesh)
+    this.touchShape(view, view.root, part.id, shape.touchGeometry)
+    view.belt = { shape, bodyId: wa.bodyId, radius: wa.radius }
   }
 
   private buildCrank(view: PartView, assembly: Assembly, part: PlacedPart): void {
@@ -458,83 +349,65 @@ export class PartViews {
     if (!target || !assembly.driverBodyId) return
 
     const wheel = target.wheels[target.wheels.length - 1]
-    const armLength = Math.max(CRANK_MIN_ARM, wheel.radius * CRANK_ARM_FACTOR)
-    const baseY = wheel.height + GEAR_THICKNESS * 0.9
-
-    const group = new THREE.Group()
-    group.position.set(0, baseY, 0)
-
-    const shaft = new THREE.Mesh(
-      hubGeometry(0.13, GEAR_THICKNESS * 1.6),
-      this.material(view, COLORS.crank, { roughness: 0.5 }),
-    )
-    shaft.position.y = -GEAR_THICKNESS * 0.5
-    shaft.userData.partId = part.id
-    group.add(shaft)
-
-    const arm = new THREE.Mesh(
-      new THREE.BoxGeometry(armLength, 0.16, 0.28),
-      this.material(view, COLORS.crank, { roughness: 0.5 }),
-    )
-    arm.position.set(armLength / 2, 0.18, 0)
-    arm.castShadow = true
-    arm.userData.partId = part.id
-    group.add(arm)
-
-    // Punho: o alvo de toque. Deliberadamente gordo para o dedo de uma criança.
-    const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.24, 0.6, 20),
-      this.material(view, COLORS.crankHandle, { roughness: 0.35 }),
-    )
-    handle.position.set(armLength, 0.5, 0)
-    handle.castShadow = true
-    handle.userData.partId = part.id
-    handle.userData.role = 'crankHandle'
-    group.add(handle)
-
-    view.root.add(group)
-    view.handle = handle
-    view.armLength = armLength
+    const length = Math.max(CRANK_MIN_ARM, wheel.radius * CRANK_ARM_FACTOR)
+    const rotor = new THREE.Group()
+    rotor.position.y = wheel.height + SHAFT_TIP
+    view.root.add(rotor)
     view.rotating.push({
-      object: group,
+      object: rotor,
       bodyId: assembly.driverBodyId,
       base: new THREE.Quaternion(),
       axis: UP.clone(),
     })
+
+    this.solid(rotor, crankArmGeometry(length), STEEL, 0.05)
+    this.solid(rotor, nutGeometry(), BRASS, 0.16)
+
+    const grip = this.solid(rotor, crankGripGeometry(), this.plastic(view, COLORS.crankHandle), 0.14)
+    grip.position.x = length
+    const tip = this.solid(rotor, nutGeometry(), BRASS, 0.7)
+    tip.position.x = length
+    tip.scale.setScalar(0.5)
+
+    // O braço também responde ao toque; o punho tem mira própria, em pixels.
+    const arm = this.touchShape(view, rotor, part.id, new THREE.BoxGeometry(length, 0.3, 0.5), 0.1)
+    arm.position.x = length / 2
+    const knob = this.touchShape(view, rotor, part.id, new THREE.CylinderGeometry(0.28, 0.28, 0.6, 12), 0.42)
+    knob.position.x = length
+    knob.userData.role = 'crankHandle'
+    view.handle = knob
   }
 
-  /** Eixo visível: um cubo que preenche o furo de cada roda e o poste até a mesa. */
-  private addAxle(view: PartView, part: PlacedPart, hubs: { height: number; radius: number }[]): void {
-    const material = this.material(view, COLORS.hub, { roughness: 0.55, metalness: 0.2 })
-    const add = (radius: number, height: number, y: number) => {
-      const mesh = new THREE.Mesh(hubGeometry(radius, height), material)
-      mesh.position.y = y
-      mesh.castShadow = true
-      mesh.userData.partId = part.id
-      view.root.add(mesh)
-    }
+  /**
+   * Bandeirinha em cima da peça-alvo da lição. É o "faça ESTA girar" —
+   * mais claro para uma criança do que qualquer texto.
+   */
+  private addFlag(view: PartView, part: PlacedPart): void {
+    const top = Math.max(...part.wheels.map((w) => w.height)) + SHAFT_TIP
+    const pole = this.solid(view.root, new THREE.CylinderGeometry(0.05, 0.05, 1.6, 12), STEEL, top + 0.8)
+    pole.receiveShadow = false
 
-    for (const hub of hubs) add(hub.radius * 0.92, GEAR_THICKNESS * 1.25, hub.height)
-
-    const top = Math.max(...hubs.map((hub) => hub.height))
-    const bottom = top - GEAR_THICKNESS / 2
-    if (bottom > 0.01) add(Math.min(...hubs.map((hub) => hub.radius)) * 0.72, bottom, bottom / 2)
+    const shape = new THREE.Shape()
+    shape.moveTo(0, 0)
+    shape.lineTo(0.95, 0.3)
+    shape.lineTo(0, 0.6)
+    shape.closePath()
+    const cloth = this.solid(
+      view.root,
+      new THREE.ExtrudeGeometry(shape, { depth: 0.04, bevelEnabled: false }),
+      this.plastic(view, 0xe8413c, { roughness: 0.8 }),
+      top + 0.95,
+    )
+    cloth.position.x = 0.04
   }
 }
 
-function highlightColor(kind: HighlightKind): number {
-  switch (kind) {
-    case 'selected':
-      return new THREE.Color(COLORS.highlight).getHex()
-    case 'invalid':
-      return new THREE.Color(COLORS.invalid).getHex()
-    case 'jam':
-      return new THREE.Color(COLORS.jam).getHex()
-    case 'target':
-      return new THREE.Color(COLORS.highlight).getHex()
-    default:
-      return 0x000000
-  }
+const HIGHLIGHT: Record<HighlightKind, number | null> = {
+  none: null,
+  selected: 0x2f86e0,
+  target: 0x2fb765,
+  invalid: 0xff3b3b,
+  jam: 0xff5a4a,
 }
 
 /**
@@ -553,10 +426,15 @@ function signatureOf(assembly: Assembly, part: PlacedPart): string {
   ]
 
   if (part.kind === 'belt' && part.ends) {
+    base.push(String(part.lane ?? 0))
     for (const id of part.ends) {
       const end = assembly.parts.get(id)
-      const wheel = end && pulleyWheelOf(end)
-      base.push(end && wheel ? `${end.position.x.toFixed(4)},${end.position.z.toFixed(4)},${wheel.radius},${wheel.height}` : 'x')
+      const wheel = end && pulleyWheel(end)
+      base.push(
+        end && wheel
+          ? `${wheel.bodyId},${end.position.x.toFixed(4)},${end.position.z.toFixed(4)},${wheel.radius},${wheel.height}`
+          : 'x',
+      )
     }
   }
 
@@ -564,17 +442,9 @@ function signatureOf(assembly: Assembly, part: PlacedPart): string {
     const target = part.mountedOn ? assembly.parts.get(part.mountedOn) : undefined
     base.push(part.mountedOn ?? '')
     base.push(assembly.driverBodyId ?? '')
-    const wheel = target?.wheels[target.wheels.length - 1]
+    const wheel: Wheel | undefined = target?.wheels[target.wheels.length - 1]
     base.push(wheel ? `${wheel.height},${wheel.radius}` : 'x')
   }
 
   return base.join('|')
 }
-
-/** A roda de polia de uma peça — 'pulley' tem uma só, 'gearPulley' tem a de cima. */
-function pulleyWheelOf(part: PlacedPart): Wheel | undefined {
-  return part.wheels.find((w) => w.kind === 'pulley')
-}
-
-/** Altura padrão de uma engrenagem no andar dado — reexportado por conveniência. */
-export { levelHeight }

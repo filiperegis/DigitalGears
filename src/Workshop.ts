@@ -8,25 +8,25 @@ import {
   addPulley,
   addSpurGear,
   attachCrank,
-  computeSnap,
-  findBelt,
   findCrank,
-  isPlacementValid,
-  LEVEL_HEIGHT,
+  disconnectMeshes,
   levelHeight,
+  levelOfWheel,
   movePart,
   removePart,
   resetIds,
   syncMeshes,
 } from './model/assembly'
-import { applyDriverAngle, solve } from './model/KinematicSolver'
-import { meshDistance, outerRadius, pitchRadius } from './model/meshing'
+import { applyDriverAngle, solve, type SolveResult } from './model/KinematicSolver'
+import { meshDistance, pitchRadius, wheelRim } from './model/meshing'
+import { computeSnap, countMeshes, isPlacementValid, tryBelt } from './model/placement'
 import { createAssembly, type Assembly, type PartId, type PlacedPart, type Wheel } from './model/types'
 import type { Vec2 } from './model/vec'
 import { specFootprint, type PartSpec } from './parts/partCatalog'
 import { PartViews } from './scene/PartViews'
 import { SceneManager } from './scene/SceneManager'
 import { audio } from './services/audio'
+import { t } from './i18n/pt'
 
 export type Tool = 'move' | 'crank' | 'belt' | 'delete'
 
@@ -71,6 +71,13 @@ export interface SavedBuild {
   driverAngle: number
 }
 
+/** Com que rapidez a manivela chega à velocidade pedida (1/s). */
+const MOTOR_RATE = 4
+/** Atrito: com que rapidez ela para depois de ser solta girando (1/s). */
+const FRICTION_RATE = 1.2
+/** Velocidade máxima que um empurrão no punho consegue dar (rad/s). */
+const MAX_PUSH = 9
+
 type Listener = (state: WorkshopState) => void
 
 /**
@@ -102,6 +109,12 @@ export class Workshop {
 
   private readonly listeners = new Set<Listener>()
   private jammedParts = new Set<PartId>()
+  /** Já avisou deste travamento? Durante o arrasto ele pode ir e voltar. */
+  private jamAnnounced = false
+  /** Velocidade atual da manivela, que tem inércia. */
+  private spin = 0
+  private spinRate = MOTOR_RATE
+  private crankHeld = false
   /** Chamado sempre que a montagem muda — as lições usam para testar o objetivo. */
   onAssemblyChanged: (() => void) | null = null
 
@@ -141,27 +154,11 @@ export class Workshop {
 
   setPlaying(playing: boolean): void {
     this.patch({ playing })
-    this.syncDriverOmega()
+    this.spinRate = MOTOR_RATE
   }
 
   setSpeed(speed: number): void {
     this.patch({ speed })
-    this.syncDriverOmega()
-  }
-
-  /**
-   * Propaga a velocidade da manivela para todos os corpos.
-   *
-   * Como `omega = ratio × driverOmega` e as razões já estão resolvidas, isto é
-   * uma multiplicação por corpo — não precisa refazer o solver só porque a
-   * criança apertou brincar ou mexeu no slider.
-   */
-  private syncDriverOmega(): void {
-    const omega = this.state.playing && !this.state.jammed ? this.state.speed : 0
-    this.assembly.driverOmega = omega
-    for (const body of this.assembly.bodies.values()) {
-      body.omega = body.driven ? body.ratio * omega : 0
-    }
   }
 
   select(partId: PartId | null): void {
@@ -173,42 +170,52 @@ export class Workshop {
 
   private tick(dt: number): void {
     const { playing, speed, jammed } = this.state
-    // Uma máquina travada não anda: é exatamente o que aconteceria de verdade.
-    if (playing && !jammed && this.assembly.driverBodyId) {
-      applyDriverAngle(this.assembly, this.assembly.driverAngle + speed * dt)
+    if (jammed || !this.assembly.driverBodyId) {
+      // Uma máquina travada não anda: é exatamente o que aconteceria de verdade.
+      this.spin = 0
+    } else if (!this.crankHeld) {
+      const wanted = playing ? speed : 0
+      this.spin += (wanted - this.spin) * (1 - Math.exp(-this.spinRate * dt))
+      if (wanted === 0 && Math.abs(this.spin) < 0.02) this.spin = 0
+      if (this.spin !== 0) {
+        applyDriverAngle(this.assembly, this.assembly.driverAngle + this.spin * dt)
+      }
     }
     this.views.updateAngles(this.assembly)
   }
 
-  /** Recalcula a cinemática e sincroniza a cena. Chamar após mudar a montagem. */
-  resolve(): void {
-    syncMeshes(this.assembly)
+  /**
+   * Refaz engrenamentos, razões e a cena, sem encerrar a jogada. Roda também a
+   * cada passo do arrasto: a peça puxada para longe para de girar na hora, e a
+   * que encosta já entra no movimento.
+   */
+  private updateMotion(movingPartId?: PartId, touching = true): SolveResult {
+    syncMeshes(this.assembly, movingPartId)
+    if (movingPartId && !touching) disconnectMeshes(this.assembly, movingPartId)
     const result = solve(this.assembly)
     applyDriverAngle(this.assembly, this.assembly.driverAngle)
-
-    const wasJammed = this.state.jammed
     this.jammedParts = new Set(
       [...this.assembly.parts.values()]
         .filter((p) => p.bodies.some((b) => result.jammedBodies.includes(b)))
         .map((p) => p.id),
     )
-
     this.views.sync(this.assembly)
     this.views.updateAngles(this.assembly)
+    if (result.jammed !== this.state.jammed) this.patch({ jammed: result.jammed })
+    return result
+  }
+
+  /** Recalcula a cinemática e sincroniza a cena. Chamar após mudar a montagem. */
+  resolve(): void {
+    const { jammed } = this.updateMotion()
     this.patch({
-      jammed: result.jammed,
       hasCrank: findCrank(this.assembly) !== undefined,
       partCount: this.assembly.parts.size,
     })
-    // Depois de saber se travou: uma máquina travada tem velocidade zero em
-    // todo lugar, mesmo com o botão "brincar" ligado.
-    this.syncDriverOmega()
     this.refreshHighlights()
 
-    if (result.jammed && !wasJammed) {
-      this.toast('A máquina travou! 🛑')
-      audio.thud()
-    }
+    if (jammed && !this.jamAnnounced) audio.thud()
+    this.jamAnnounced = jammed
     this.onAssemblyChanged?.()
   }
 
@@ -291,7 +298,7 @@ export class Workshop {
 
     for (const alvo of alvos) {
       for (const roda of alvo.wheels) {
-        if (roda.kind !== 'gear' || roda.height !== own.height) continue
+        if (roda.kind !== 'gear' || Math.abs(roda.height - own.height) > 1e-6) continue
         const distancia = meshDistance(own.teeth, roda.teeth)
 
         for (let i = 0; i < 24; i++) {
@@ -300,14 +307,28 @@ export class Workshop {
             x: alvo.position.x + Math.cos(angulo) * distancia,
             z: alvo.position.z - Math.sin(angulo) * distancia,
           }
-          const margem = Math.max(...wheels.map((w) => w.radius)) + 0.4
+          const margem = Math.max(...wheels.map(wheelRim)) + 0.05
           if (Math.abs(candidato.x) > TABLE_HALF - margem) continue
           if (Math.abs(candidato.z) > TABLE_HALF - margem) continue
-          if (isPlacementValid(this.assembly, null, wheels, candidato, 0)) return candidato
+          if (!isPlacementValid(this.assembly, null, wheels, candidato, 0)) continue
+          // Encostar em duas de uma vez podia fechar um círculo e nascer travada.
+          if (countMeshes(this.assembly, null, wheels, candidato, 0) !== 1) continue
+          if (!this.isCovered(candidato, own.height)) return candidato
         }
       }
     }
     return null
+  }
+
+  /** Embaixo de uma roda de outro andar a peça nova nasceria escondida do dedo. */
+  private isCovered(at: Vec2, height: number): boolean {
+    return [...this.assembly.parts.values()].some((part) =>
+      part.wheels.some(
+        (w) =>
+          w.height > height + 1e-6 &&
+          Math.hypot(part.position.x - at.x, part.position.z - at.z) < wheelRim(w),
+      ),
+    )
   }
 
   /**
@@ -330,7 +351,8 @@ export class Workshop {
     candidates.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))
 
     for (const candidate of candidates) {
-      if (isPlacementValid(this.assembly, null, wheels, candidate, 0)) return candidate
+      if (!isPlacementValid(this.assembly, null, wheels, candidate, 0)) continue
+      if (!this.isCovered(candidate, wheels[0].height)) return candidate
     }
     return null
   }
@@ -368,31 +390,29 @@ export class Workshop {
   tapForBelt(partId: PartId): void {
     const part = this.assembly.parts.get(partId)
     if (!part || !part.wheels.some((w) => w.kind === 'pulley')) {
-      this.toast('Correias ligam duas polias.')
+      this.toast(t.correia.semPolia)
       return
     }
     const anchor = this.state.beltAnchor
     if (!anchor) {
       this.patch({ beltAnchor: partId })
       this.refreshHighlights()
-      this.toast('Agora toque na outra polia.')
+      this.toast(t.correia.segunda)
       return
     }
-    if (anchor === partId) {
-      this.patch({ beltAnchor: null })
-      this.refreshHighlights()
-      return
-    }
-    if (findBelt(this.assembly, anchor, partId)) {
-      this.toast('Essas polias já estão ligadas.')
-      this.patch({ beltAnchor: null })
-      this.refreshHighlights()
-      return
-    }
-    const belt = addBelt(this.assembly, anchor, partId)
     this.patch({ beltAnchor: null })
+    if (anchor === partId) {
+      this.refreshHighlights()
+      return
+    }
+    const belt = tryBelt(this.assembly, anchor, partId)
+    if (typeof belt === 'string') {
+      this.refreshHighlights()
+      this.toast(t.correia[belt])
+      return
+    }
+    audio.click(480)
     this.resolve()
-    if (!belt) this.toast('Não deu para ligar essas duas.')
   }
 
   crank(): PlacedPart | undefined {
@@ -404,7 +424,7 @@ export class Workshop {
     const points: THREE.Vector3[] = []
     for (const part of parts) {
       for (const wheel of part.wheels) {
-        const radius = wheel.kind === 'gear' ? outerRadius(wheel.teeth) : wheel.radius * 1.12
+        const radius = wheelRim(wheel)
         for (let i = 0; i < 8; i++) {
           const angle = (i / 8) * Math.PI * 2
           const x = part.position.x + Math.cos(angle) * radius
@@ -438,9 +458,9 @@ export class Workshop {
 
     const snap = computeSnap(this.assembly, partId, part.wheels, clampToTable(desired, part))
     movePart(this.assembly, partId, snap.position, snap.level)
-    this.views.sync(this.assembly)
-    this.views.updateAngles(this.assembly)
+    const { jammed } = this.updateMotion(partId, snap.valid)
     this.views.clearHighlights()
+    if (jammed) for (const id of this.jammedParts) this.views.setHighlight(id, 'jam')
     this.views.setHighlight(partId, snap.valid ? (snap.snapped ? 'target' : 'selected') : 'invalid')
   }
 
@@ -454,9 +474,11 @@ export class Workshop {
     if (snap.valid) {
       movePart(this.assembly, partId, snap.position, snap.level)
       if (snap.snapped) audio.click()
+      // Acomoda pela última vez com ela na mão, para as vizinhas não se mexerem.
+      this.updateMotion(partId)
     } else {
       movePart(this.assembly, partId, fallback.position, fallback.level)
-      this.toast('Aí não cabe!')
+      this.toast(t.mesa.naoCabe)
     }
     this.resolve()
     this.select(partId)
@@ -464,13 +486,22 @@ export class Workshop {
 
   /** Ângulo atual da manivela — o arrasto circular escreve aqui. */
   setDriverAngle(angle: number): void {
+    this.crankHeld = true
+    this.spin = 0
     if (this.state.jammed) return
     applyDriverAngle(this.assembly, angle)
     this.views.updateAngles(this.assembly)
   }
 
+  /** Soltou o punho: a máquina segue no embalo até o atrito parar. */
+  releaseCrank(velocity: number): void {
+    this.crankHeld = false
+    this.spin = THREE.MathUtils.clamp(velocity, -MAX_PUSH, MAX_PUSH)
+    this.spinRate = FRICTION_RATE
+  }
+
   levelOf(part: PlacedPart): number {
-    return Math.round((part.wheels[0].height - GEAR_THICKNESS / 2) / LEVEL_HEIGHT)
+    return levelOfWheel(part.wheels[0])
   }
 
   // -- persistência -------------------------------------------------------------
@@ -536,7 +567,11 @@ export class Workshop {
       if (saved.kind !== 'belt' || !saved.ends) continue
       const a = remap.get(saved.ends[0])
       const b = remap.get(saved.ends[1])
-      if (a && b) addBelt(this.assembly, a, b)
+      if (!a || !b) continue
+      // Máquinas antigas podem ter correias que hoje seriam recusadas: ficam como
+      // foram montadas, em vez de a criança perder a peça.
+      const belt = tryBelt(this.assembly, a, b)
+      if (belt === 'altura' || belt === 'atravessa' || belt === 'cheia') addBelt(this.assembly, a, b)
     }
 
     for (const saved of build.parts) {
@@ -613,7 +648,7 @@ export function previewWheels(spec: PartSpec, level: number): Wheel[] {
 }
 
 function clampToTable(position: Vec2, part: PlacedPart): Vec2 {
-  const margin = Math.max(...part.wheels.map((w) => w.radius), 0.5) + 0.3
+  const margin = Math.max(...part.wheels.map(wheelRim), 0.5)
   const limit = TABLE_HALF - margin
   return {
     x: THREE.MathUtils.clamp(position.x, -limit, limit),

@@ -1,215 +1,354 @@
 import * as THREE from 'three'
-import { GEAR_THICKNESS, MODULE } from '../config'
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { BELT_LANES, BELT_RADIUS, MODULE, PULLEY_LIP, SHAFT_RADIUS } from '../config'
 import { outerRadius, pitchRadius, rootRadius } from '../model/meshing'
 
 /**
- * Geração procedural da engrenagem.
+ * Modelos das rodas, feitos como peças injetadas de verdade: coroa dentada, alma
+ * mais fina com janelas, cubo reforçado e furo justo no eixo de aço.
  *
- * Os dentes são COSMÉTICOS: quem resolve o movimento é o solver cinemático.
- * O perfil é trapezoidal arredondado em vez de involuta exata — a diferença é
- * invisível no tamanho em que a criança vê a peça, e o custo é bem menor.
+ * Quem resolve o movimento é o solver, mas os dentes são sólidos convincentes: o
+ * perfil é uma evolvente, a curva das engrenagens reais, e um dente rola sobre o
+ * outro sem invadi-lo (há teste para isso).
  *
- * A única medida que precisa estar certa é a espessura do dente no círculo de
- * passo: exatamente metade do passo circular. É isso que faz um dente de A
- * caber na folga de B, casando com a fase calculada em `meshPhaseAngle`.
+ * Todas as geometrias são cacheadas e compartilhadas entre as peças.
  */
 
-/** Frações do passo angular (2π/N), medidas de cada lado do centro do dente. */
-const ROOT_HALF = 0.3
-const PITCH_HALF = 0.25 // metade do passo: a medida que importa
-const TIP_HALF = 0.17
+/** Espessura visível da roda. Menor que o andar, para sobrar luz embaixo dela. */
+export const WHEEL_THICKNESS = 0.42
+const WEB_THICKNESS = 0.18
+const HUB_THICKNESS = 0.54
 
-const ARC_SAMPLES = 3
+/** Ângulo de pressão: 25° em vez de 20° para o dente da engrenagem de 8 ficar forte. */
+const PRESSURE_ANGLE = THREE.MathUtils.degToRad(25)
+/** Folga entre dentes, em módulos, como em qualquer par real. */
+const BACKLASH = 0.1
 
-const gearCache = new Map<string, THREE.ExtrudeGeometry>()
-const bevelCache = new Map<string, THREE.BufferGeometry>()
+const TAU = Math.PI * 2
+const cache = new Map<string, THREE.BufferGeometry>()
 
-/** Raio do furo central (o eixo). */
-export function hubRadius(teeth: number, m = MODULE): number {
-  return Math.max(m * 1.1, rootRadius(teeth, m) * 0.26)
+function cached(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  let geometry = cache.get(key)
+  if (!geometry) {
+    geometry = build()
+    // Avisa a PartViews para não descartar: é de todo mundo.
+    geometry.userData.shared = true
+    cache.set(key, geometry)
+  }
+  return geometry
 }
 
 function polar(radius: number, angle: number): THREE.Vector2 {
   return new THREE.Vector2(Math.cos(angle) * radius, Math.sin(angle) * radius)
 }
 
+/** Raio do cubo central. */
+export function hubRadius(teeth: number): number {
+  return Math.min(rootRadius(teeth) * 0.6, 0.36 + teeth * 0.007)
+}
+
+// ---------------------------------------------------------------------------
+// Dentes
+// ---------------------------------------------------------------------------
+
 /**
- * Contorno 2D da engrenagem, no plano XY da shape.
- * Um dente fica centrado no ângulo local 0 — é essa a referência que a fase de
- * engrenamento assume.
+ * Contorno da engrenagem no plano XY, com um dente centrado no ângulo 0 — é essa
+ * a referência que a fase de engrenamento assume.
  */
-export function gearOutline(teeth: number, m = MODULE): THREE.Vector2[] {
-  const rRoot = rootRadius(teeth, m)
-  const rPitch = pitchRadius(teeth, m)
-  const rTip = outerRadius(teeth, m)
-  const pitchAngle = (Math.PI * 2) / teeth
+export function gearOutline(teeth: number, flankSamples = 6): THREE.Vector2[] {
+  const rPitch = pitchRadius(teeth)
+  const rBase = rPitch * Math.cos(PRESSURE_ANGLE)
+  const rTip = outerRadius(teeth)
+  const rRoot = rootRadius(teeth)
+  const pitch = TAU / teeth
 
-  const points: THREE.Vector2[] = []
-
-  for (let i = 0; i < teeth; i++) {
-    const center = i * pitchAngle
-
-    // Folga: arco no raio de raiz, do meio do vão anterior até a base do dente.
-    pushArc(points, rRoot, center - pitchAngle / 2, center - ROOT_HALF * pitchAngle)
-    // Flanco subindo, passando pelo círculo de passo.
-    points.push(polar(rPitch, center - PITCH_HALF * pitchAngle))
-    // Topo do dente.
-    pushArc(points, rTip, center - TIP_HALF * pitchAngle, center + TIP_HALF * pitchAngle)
-    // Flanco descendo.
-    points.push(polar(rPitch, center + PITCH_HALF * pitchAngle))
-    points.push(polar(rRoot, center + ROOT_HALF * pitchAngle))
+  const involute = (angle: number) => Math.tan(angle) - angle
+  const halfAtPitch = pitch / 4 - (BACKLASH * MODULE) / 2 / rPitch
+  /** Meia largura angular do dente no raio dado. */
+  const half = (radius: number): number => {
+    if (radius <= rBase) {
+      // Abaixo do círculo de base não existe evolvente. O pé afina um pouco, o
+      // rebaixo que a fresa deixa em engrenagens de poucos dentes.
+      return half(rBase * 1.0000001) - ((rBase - radius) / rBase) * 0.16
+    }
+    return halfAtPitch + involute(PRESSURE_ANGLE) - involute(Math.acos(rBase / radius))
   }
 
+  const start = rRoot + 0.02
+  const flank = Array.from(
+    { length: flankSamples + 1 },
+    (_, i) => start + ((rTip - 0.012 - start) * i) / flankSamples,
+  )
+  const points: THREE.Vector2[] = []
+  for (let i = 0; i < teeth; i++) {
+    const center = i * pitch
+    const rootHalf = half(start) + 0.02 / rRoot
+    // Fundo do vão, vindo do meio dele até o pé do dente.
+    points.push(polar(rRoot, center - pitch / 2), polar(rRoot, center - rootHalf))
+    for (const r of flank) points.push(polar(r, center - half(r)))
+    // Ponta com os cantos quebrados.
+    const tip = half(rTip) * 0.8
+    points.push(polar(rTip, center - tip), polar(rTip, center), polar(rTip, center + tip))
+    for (const r of [...flank].reverse()) points.push(polar(r, center + half(r)))
+    points.push(polar(rRoot, center + rootHalf))
+  }
   return points
 }
 
-function pushArc(out: THREE.Vector2[], radius: number, from: number, to: number): void {
-  for (let i = 0; i <= ARC_SAMPLES; i++) {
-    out.push(polar(radius, from + ((to - from) * i) / ARC_SAMPLES))
-  }
-}
+// ---------------------------------------------------------------------------
+// Blocos de construção
+// ---------------------------------------------------------------------------
 
-/**
- * Malha da engrenagem, deitada: eixo de rotação em +Y, centrada na origem.
- * Cacheada por número de dentes — a paleta reusa muito e extrudar é caro.
- */
-export function gearGeometry(
-  teeth: number,
-  m = MODULE,
-  thickness = GEAR_THICKNESS,
-): THREE.ExtrudeGeometry {
-  const key = `${teeth}|${m}|${thickness}`
-  const cached = gearCache.get(key)
-  if (cached) return cached
-
-  const shape = new THREE.Shape(gearOutline(teeth, m))
-  const hole = new THREE.Path()
-  hole.absarc(0, 0, hubRadius(teeth, m), 0, Math.PI * 2, true)
-  shape.holes.push(hole)
-
-  const bevel = Math.min(0.05, thickness * 0.12)
+/** Extruda um contorno e o deita na mesa, centrado na altura 0. */
+function slab(shape: THREE.Shape, thickness: number, bevel: number): THREE.BufferGeometry {
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth: thickness - bevel * 2,
-    bevelEnabled: true,
+    bevelEnabled: bevel > 0,
     bevelThickness: bevel,
-    bevelSize: bevel * 0.7,
+    bevelSize: bevel,
+    // O chanfro come o material em vez de engordar o dente.
+    bevelOffset: -bevel,
     bevelSegments: 2,
-    curveSegments: 6,
+    curveSegments: 32,
   })
-
-  // Extrude cresce em +Z a partir de 0. Centraliza e deita a peça: +Z vira +Y,
-  // então a rotação do corpo em torno de +Y gira a engrenagem no próprio plano.
+  // +Z vira +Y, então girar o corpo em torno de +Y gira a roda no próprio plano.
   geometry.translate(0, 0, -thickness / 2 + bevel)
   geometry.rotateX(-Math.PI / 2)
-  geometry.computeVertexNormals()
-
-  geometry.userData.shared = true
-  gearCache.set(key, geometry)
   return geometry
 }
 
-/**
- * Engrenagem cônica: a mesma engrenagem, afunilada ao longo do eixo.
- * Comunica visualmente que os dentes estão "virados pro lado" e que o par
- * transmite o giro numa esquina de 90°.
- */
-export function bevelGearGeometry(
-  teeth: number,
-  m = MODULE,
-  thickness = GEAR_THICKNESS * 1.4,
-  taper = 0.45,
-): THREE.BufferGeometry {
-  const key = `${teeth}|${m}|${thickness}|${taper}`
-  const cached = bevelCache.get(key)
-  if (cached) return cached
+/** Sólido de revolução em torno de +Y. `profile` são pares [raio, altura]. */
+function turned(profile: [number, number][], segments = 48): THREE.BufferGeometry {
+  return new THREE.LatheGeometry(
+    profile.map(([r, y]) => new THREE.Vector2(r, y)),
+    segments,
+  )
+}
 
-  const geometry = gearGeometry(teeth, m, thickness).clone()
-  const position = geometry.attributes.position as THREE.BufferAttribute
+function circle(radius: number): THREE.Path {
+  return new THREE.Path().absarc(0, 0, radius, 0, TAU, true)
+}
 
-  // Afunila o raio conforme a altura: em cima fica estreito, embaixo largo.
-  for (let i = 0; i < position.count; i++) {
-    const y = position.getY(i)
-    const t = (y + thickness / 2) / thickness
-    const scale = 1 - taper * t
-    position.setX(i, position.getX(i) * scale)
-    position.setZ(i, position.getZ(i) * scale)
+/** Junta tudo numa malha só, com aresta viva onde a peça tem aresta. */
+function weld(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const plain = parts.map((part) => {
+    const flat = part.index ? part.toNonIndexed() : part
+    flat.deleteAttribute('uv')
+    return flat
+  })
+  const welded = toCreasedNormals(mergeGeometries(plain), THREE.MathUtils.degToRad(18))
+  for (const part of [...parts, ...plain]) part.dispose()
+  return welded
+}
+
+function hub(radius: number): THREE.BufferGeometry {
+  const h = HUB_THICKNESS / 2
+  const c = 0.035
+  return turned([
+    [SHAFT_RADIUS, -h],
+    [radius - c, -h],
+    [radius, -h + c],
+    [radius, h - c],
+    [radius - c, h],
+    [SHAFT_RADIUS, h],
+  ])
+}
+
+/** Disco fino entre o cubo e a coroa, vazado como numa peça real. */
+function web(inner: number, outer: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape().absarc(0, 0, outer + 0.04, 0, TAU, false)
+  shape.holes.push(circle(inner - 0.04))
+  const span = outer - inner
+
+  if (span > 1.1) {
+    // Janelas entre raios de lados paralelos.
+    const count = outer > 3.4 ? 6 : 5
+    const arm = 0.2
+    const r1 = inner + 0.24
+    const r2 = outer - 0.16
+    for (let i = 0; i < count; i++) {
+      const from = (i / count) * TAU
+      const to = ((i + 1) / count) * TAU
+      const a1 = Math.asin(arm / r1)
+      const a2 = Math.asin(arm / r2)
+      if (to - from - a1 * 2 < 0.1) continue
+      const hole = new THREE.Path()
+      const outerCorner = 0.16 / r2
+      hole.moveTo(...polar(r1, from + a1).toArray())
+      hole.lineTo(...polar(r2 - 0.16, from + Math.asin(arm / (r2 - 0.16))).toArray())
+      hole.quadraticCurveTo(...polar(r2, from + a2).toArray(), ...polar(r2, from + a2 + outerCorner).toArray())
+      for (let k = 1; k <= 8; k++) {
+        const a = from + a2 + outerCorner + ((to - from - 2 * (a2 + outerCorner)) * k) / 8
+        hole.lineTo(...polar(r2, a).toArray())
+      }
+      const back = r2 - 0.16
+      hole.quadraticCurveTo(...polar(r2, to - a2).toArray(), ...polar(back, to - Math.asin(arm / back)).toArray())
+      hole.lineTo(...polar(r1, to - a1).toArray())
+      for (let k = 1; k < 5; k++) {
+        const a = to - a1 - ((to - from - 2 * a1) * k) / 5
+        hole.lineTo(...polar(r1, a).toArray())
+      }
+      hole.closePath()
+      shape.holes.push(hole)
+    }
+  } else if (span > 0.45) {
+    const middle = (inner + outer) / 2
+    const radius = span * 0.32
+    for (let i = 0; i < 6; i++) {
+      const c = polar(middle, (i / 6) * TAU)
+      shape.holes.push(new THREE.Path().absarc(c.x, c.y, radius, 0, TAU, true))
+    }
   }
-  position.needsUpdate = true
-  geometry.computeVertexNormals()
-
-  geometry.userData.shared = true
-  bevelCache.set(key, geometry)
-  return geometry
+  return slab(shape, WEB_THICKNESS, 0.02)
 }
 
-/** Cilindro liso da polia, com bordas para a correia não escapar. */
-export function pulleyGeometry(radius: number, thickness = GEAR_THICKNESS): THREE.BufferGeometry {
-  return new THREE.CylinderGeometry(radius, radius, thickness, 32)
+// ---------------------------------------------------------------------------
+// Rodas
+// ---------------------------------------------------------------------------
+
+/** Engrenagem deitada: eixo de rotação em +Y, centrada na origem. */
+export function gearGeometry(teeth: number): THREE.BufferGeometry {
+  return cached(`gear|${teeth}`, () => {
+    const shape = new THREE.Shape(gearOutline(teeth))
+    const hubR = hubRadius(teeth)
+    const rimInner = rootRadius(teeth) - 0.3
+    const solid = rimInner - hubR < 0.25
+    shape.holes.push(circle(solid ? SHAFT_RADIUS : rimInner))
+    const parts = [slab(shape, WHEEL_THICKNESS, 0.03), hub(hubR)]
+    if (!solid) parts.push(web(hubR, rimInner))
+    return weld(parts)
+  })
 }
 
-/** Aro da polia, para o cilindro não parecer um disco liso qualquer. */
-export function pulleyFlangeGeometry(
-  radius: number,
-  thickness = GEAR_THICKNESS,
-): THREE.BufferGeometry {
-  return new THREE.CylinderGeometry(radius * 1.12, radius * 1.12, thickness * 0.16, 32)
+/** Engrenagem cônica: a mesma engrenagem, afunilada ao longo do eixo. */
+export function bevelGearGeometry(teeth: number, taper = 0.45): THREE.BufferGeometry {
+  return cached(`bevel|${teeth}`, () => {
+    const geometry = gearGeometry(teeth).clone()
+    const position = geometry.attributes.position
+    for (let i = 0; i < position.count; i++) {
+      const y = position.getY(i)
+      const scale = 1 - taper * THREE.MathUtils.clamp(y / WHEEL_THICKNESS + 0.5, 0, 1)
+      position.setXYZ(i, position.getX(i) * scale, y * 1.4, position.getZ(i) * scale)
+    }
+    geometry.computeVertexNormals()
+    return geometry
+  })
 }
 
-/** Eixo/cubo central, para o furo da engrenagem ler como um eixo de verdade. */
-export function hubGeometry(radius: number, height: number): THREE.BufferGeometry {
-  return new THREE.CylinderGeometry(radius, radius, height, 20)
+/** Polia de três sulcos. A correia corre com o centro exatamente em `radius`. */
+export function pulleyGeometry(radius: number): THREE.BufferGeometry {
+  return cached(`pulley|${radius.toFixed(3)}`, () => {
+    const h = 0.25
+    const lip = radius + PULLEY_LIP
+    const ridge = radius + 0.03
+    const floor = radius - BELT_RADIUS
+    const inner = radius - 0.3
+    // Cubo estreito na polia pequena, para sobrar lugar para os furos: sem eles
+    // um disco liso gira e ninguém vê.
+    const hubR = Math.min(0.5, inner * 0.42)
+
+    const profile: [number, number][] = [
+      [inner, -h],
+      [lip - 0.02, -h],
+      [lip, -h + 0.015],
+    ]
+    const lanes = [...BELT_LANES].sort((a, b) => a - b)
+    lanes.forEach((y, i) => {
+      const w = BELT_RADIUS * 0.95
+      const before = i === 0 ? lip : ridge
+      const after = i === lanes.length - 1 ? lip : ridge
+      profile.push([before, y - w], [floor + 0.015, y - w * 0.6], [floor, y], [floor + 0.015, y + w * 0.6], [after, y + w])
+    })
+    profile.push([lip, h - 0.015], [lip - 0.02, h], [inner, h], [inner, -h])
+    return weld([turned(profile, 72), hub(hubR), web(hubR, inner)])
+  })
 }
 
-/** Perfil 2D de um raio: uma barra saindo do cubo central até quase a borda. */
-function spokeOutline(radius: number, spokeCount: number): THREE.Vector2[] {
-  const rHub = radius * 0.26
-  const rTip = radius * 1.05
-  const step = (Math.PI * 2) / spokeCount
-  const armHalf = step * 0.16
-
-  const points: THREE.Vector2[] = []
-  for (let i = 0; i < spokeCount; i++) {
-    const center = i * step
-    pushArc(points, rHub, center - step / 2, center - armHalf)
-    points.push(polar(rHub, center - armHalf))
-    points.push(polar(rTip, center - armHalf))
-    points.push(polar(rTip, center + armHalf))
-    points.push(polar(rHub, center + armHalf))
-  }
-  return points
+/** Luva que une as duas rodas de uma peça de dois andares. */
+export function sleeveGeometry(length: number): THREE.BufferGeometry {
+  return cached(`sleeve|${length.toFixed(3)}`, () => {
+    const h = length / 2
+    return weld([turned([[0.38, -h], [0.32, -h + 0.1], [0.32, h - 0.1], [0.38, h]])])
+  })
 }
 
-const spokeCache = new Map<string, THREE.BufferGeometry>()
+// ---------------------------------------------------------------------------
+// Ferragens
+// ---------------------------------------------------------------------------
 
-/**
- * Raios num tom mais escuro, sobrepostos à face de cima da polia — o "raiado"
- * que deixa óbvio, à primeira vista, que a peça está girando.
- */
-export function pulleySpokeGeometry(
-  radius: number,
-  spokeCount = 5,
-  thickness = GEAR_THICKNESS * 0.16 + 0.02,
-): THREE.BufferGeometry {
-  const key = `${radius}|${spokeCount}|${thickness}`
-  const cached = spokeCache.get(key)
-  if (cached) return cached
-
-  const shape = new THREE.Shape(spokeOutline(radius, spokeCount))
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 4 })
-  geometry.translate(0, 0, -thickness / 2)
-  geometry.rotateX(-Math.PI / 2)
-  geometry.computeVertexNormals()
-
-  geometry.userData.shared = true
-  spokeCache.set(key, geometry)
-  return geometry
+/** Eixo de aço com chanfro na ponta, da mesa (y = 0) até `length`. */
+export function shaftGeometry(length: number): THREE.BufferGeometry {
+  return cached(`shaft|${length.toFixed(3)}`, () => {
+    const r = SHAFT_RADIUS - 0.005
+    return weld([turned([[0, 0], [r, 0], [r, length - 0.05], [r - 0.05, length], [0, length]], 32)])
+  })
 }
 
-export function disposeGeometryCaches(): void {
-  for (const g of gearCache.values()) g.dispose()
-  for (const g of bevelCache.values()) g.dispose()
-  for (const g of spokeCache.values()) g.dispose()
-  gearCache.clear()
-  bevelCache.clear()
-  spokeCache.clear()
+/** Espaçador que segura uma roda alta, com a base parafusada na mesa. */
+export function standGeometry(height: number): THREE.BufferGeometry {
+  return cached(`stand|${height.toFixed(3)}`, () =>
+    weld([
+      turned([
+        [0.29, 0],
+        [0.29, 0.03],
+        [0.27, 0.05],
+        [0.27, height - 0.03],
+        [0.24, height],
+        [SHAFT_RADIUS, height],
+      ], 32),
+    ]),
+  )
 }
+
+/** Chaveta: o detalhe que deixa ver o eixo girando preso à roda. */
+export function keyGeometry(): THREE.BufferGeometry {
+  return cached('key', () => new THREE.BoxGeometry(0.13, 0.06, 0.09))
+}
+
+/** Braço da manivela, com as duas pontas redondas, do eixo até `length`. */
+export function crankArmGeometry(length: number): THREE.BufferGeometry {
+  return cached(`arm|${length.toFixed(3)}`, () => {
+    const shape = new THREE.Shape()
+    shape.absarc(0, 0, 0.3, Math.PI / 2, Math.PI * 1.5, false)
+    shape.lineTo(length, -0.2)
+    shape.absarc(length, 0, 0.2, -Math.PI / 2, Math.PI / 2, false)
+    shape.closePath()
+    return weld([slab(shape, 0.14, 0.025)])
+  })
+}
+
+/** Punho torneado, de y = 0 a 0,55. Gordinho de propósito: é o alvo do dedo. */
+export function crankGripGeometry(): THREE.BufferGeometry {
+  return cached('grip', () =>
+    weld([
+      turned([
+        [0, 0],
+        [0.17, 0],
+        [0.2, 0.04],
+        [0.19, 0.12],
+        [0.23, 0.3],
+        [0.22, 0.44],
+        [0.15, 0.53],
+        [0, 0.55],
+      ], 32),
+    ]),
+  )
+}
+
+/** Porca que prende a manivela ao eixo. */
+export function nutGeometry(): THREE.BufferGeometry {
+  return cached('nut', () => weld([new THREE.CylinderGeometry(0.17, 0.17, 0.1, 6)]))
+}
+
+/** Cilindro simples e invisível, usado só para o toque. */
+export function touchDiscGeometry(radius: number): THREE.BufferGeometry {
+  return cached(`touch|${radius.toFixed(3)}`, () => new THREE.CylinderGeometry(radius, radius, 0.5, 24))
+}
+
+/** Anel de luz em volta da peça selecionada. */
+export function haloGeometry(radius: number): THREE.BufferGeometry {
+  return cached(`halo|${radius.toFixed(3)}`, () =>
+    new THREE.RingGeometry(radius + 0.08, radius + 0.24, 64).rotateX(-Math.PI / 2),
+  )
+}
+

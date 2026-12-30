@@ -19,6 +19,11 @@ O uso principal é um **iPad Mini (A17 Pro) no dedo**; o computador é secundár
 ## Regras que sustentam o código
 
 - `src/model/` não importa Three.js.
+- Peças são sólidas: toda posição passa por `isPlacementValid` e toda correia por `tryBelt`
+  (`src/model/placement.ts`). Mudou o tamanho visível de uma peça? Mude também o raio que a
+  colisão usa (`wheelRim`, `POST_RADIUS`).
+- O toque usa formas invisíveis (`touchShape`), não as malhas, porque as rodas são vazadas.
+- Geometria nova que se repete entre peças vai para o cache de `GearGeometry.ts`.
 - Ângulo é função de `driverAngle`; nunca integrar rotação por peça.
 - Quem move a câmera é só o `CameraRig`. Controle novo encostado na borda da tela precisa do
   atributo `data-borda` (ver `src/ui/useInsets.ts`), senão a mesa fica centralizada atrás dele.

@@ -18,8 +18,9 @@ npm run deploy     # publica no GitHub Pages
 
 ## Como o movimento é calculado
 
-Não há engine de física, e **os dentes são cosméticos**. A rotação vem de
-propagação de razão a partir da manivela.
+Não há engine de física: a rotação vem de propagação de razão a partir da
+manivela. Os dentes têm perfil evolvente, o das engrenagens reais, e um teste
+garante que nenhum par se invade ao girar, mas quem move a máquina é o cálculo.
 
 Cada eixo de rotação independente é um `Body`. O solver ([KinematicSolver.ts](src/model/KinematicSolver.ts))
 faz uma busca em largura a partir da manivela e guarda em cada corpo:
@@ -60,6 +61,24 @@ inconsistentes — um laço com número ímpar de engrenamentos, por exemplo —
 máquina está fisicamente impossível: zera o componente inteiro e avisa. É a
 lição 6.
 
+**Círculos fechados.** Uma engrenagem que fecha um círculo recebe a fase por dois
+caminhos que em geral não concordam. O desencontro é dividido entre as junções e
+some na folga dos dentes.
+
+## O que cabe onde
+
+As peças são corpos sólidos ([placement.ts](src/model/placement.ts)):
+
+- duas engrenagens no mesmo andar ou engrenam na distância exata, ou não se tocam;
+- toda peça tem uma haste até a mesa, que não atravessa roda nenhuma. Por isso só
+  engrenagens de 24 dentes ou mais alcançam a roda de cima do eixo duplo 24▸8;
+- a correia exige polias na mesma altura e caminho livre. Uma polia solta sobe
+  sozinha até a altura da outra, e cada polia tem três sulcos;
+- a manivela tem inércia: solta girando, ela segue no embalo até o atrito parar.
+
+Máquinas salvas antes dessas regras abrem como foram montadas. Um teste faz
+jogadas ao acaso e confere as regras depois de cada uma.
+
 ## Estrutura
 
 ```
@@ -68,7 +87,8 @@ src/
     types.ts            Body, Connection, PlacedPart, Assembly
     meshing.ts          raios, distância de encaixe, fase, tangentes de correia
     KinematicSolver.ts  propagação de razão + detecção de travamento
-    assembly.ts         peças, encaixe (snapping), conexões, fase
+    assembly.ts         peças, conexões, fase
+    placement.ts        colisão, encaixe (snapping) e correias
   scene/        SceneManager (luz, loop, enquadramento), CameraRig, Grid, PartViews
   parts/        geometria procedural das engrenagens, correias, catálogo
   input/        PointerController (gestos de toque e mouse)
@@ -119,8 +139,6 @@ resto do app só depende da interface `EntitlementService`.
 
 ## Pendências conhecidas
 
-- **Fase em laços fechados:** um laço com razão consistente pode ficar meio
-  dente fora naquela última junção. Não afeta o movimento, só a aparência.
 - **Peça cônica:** implementada no modelo, mas fora da paleta e das lições.
 - **Inércia e sensibilidade do giro:** ajustadas em emulação de iPad Mini. Os
   números ficam no topo de [CameraRig.ts](src/scene/CameraRig.ts).

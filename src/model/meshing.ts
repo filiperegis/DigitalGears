@@ -1,4 +1,5 @@
-import { MODULE } from '../config'
+import { ADDENDUM, MODULE, PULLEY_LIP } from '../config'
+import type { Wheel } from './types'
 import { angleBetween, dist2, pointAtAngle, type Vec2 } from './vec'
 
 const TAU = Math.PI * 2
@@ -10,7 +11,12 @@ export function pitchRadius(teeth: number, m = MODULE): number {
 
 /** Raio externo (ponta do dente). */
 export function outerRadius(teeth: number, m = MODULE): number {
-  return pitchRadius(teeth, m) + m
+  return pitchRadius(teeth, m) + ADDENDUM * m
+}
+
+/** Até onde a roda chega: ponta do dente ou borda da polia. */
+export function wheelRim(wheel: Wheel): number {
+  return wheel.kind === 'pulley' ? wheel.radius + PULLEY_LIP : outerRadius(wheel.teeth)
 }
 
 /** Raio de raiz (fundo entre dentes). */
@@ -62,8 +68,8 @@ export function meshPhaseAngle(
   return theta + Math.PI + (Math.PI - teethA * (angleA - theta)) / teethB
 }
 
-/** Verifica a condição de engrenamento. Usado nos testes. */
-export function meshError(
+/** Quanto a junção está fora da fase, com sinal, em ângulo de dente (−π a π). */
+export function meshPhaseOffset(
   teethA: number,
   angleA: number,
   teethB: number,
@@ -73,18 +79,12 @@ export function meshError(
 ): number {
   const theta = angleBetween(centerA, centerB)
   const lhs = teethA * (angleA - theta) + teethB * (angleB - theta - Math.PI)
-  return Math.abs(angleDelta(Math.PI, lhs))
+  return angleDelta(Math.PI, lhs)
 }
 
-/** true quando dois discos de raio dado se sobrepõem além da folga. */
-export function overlaps(
-  centerA: Vec2,
-  radiusA: number,
-  centerB: Vec2,
-  radiusB: number,
-  epsilon: number,
-): boolean {
-  return dist2(centerA, centerB) < radiusA + radiusB - epsilon
+/** Verifica a condição de engrenamento. Usado nos testes. */
+export function meshError(...args: Parameters<typeof meshPhaseOffset>): number {
+  return Math.abs(meshPhaseOffset(...args))
 }
 
 export interface BeltPath {

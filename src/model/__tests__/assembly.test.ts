@@ -4,14 +4,13 @@ import {
   addCompoundGear,
   addSpurGear,
   attachCrank,
-  computeSnap,
-  isPlacementValid,
   levelHeight,
   movePart,
   rebuildMeshConnections,
   resetIds,
   syncMeshes,
 } from '../assembly'
+import { computeSnap, isPlacementValid } from '../placement'
 import { MESH_TOLERANCE } from '../../config'
 import { applyDriverAngle, solve } from '../KinematicSolver'
 import { meshDistance, meshError, pitchRadius as pitchRadiusDe } from '../meshing'
@@ -158,9 +157,9 @@ describe('encaixe (snapping)', () => {
 
   it('encaixar na roda de cima de uma compound levanta a peça de andar', () => {
     const compound = addCompoundGear(assembly, at(0), 24, 8)
-    const movel = addSpurGear(assembly, at(20), 12)
+    const movel = addSpurGear(assembly, at(20), 24)
 
-    const perto = at(meshDistance(8, 12) + 0.2, 0)
+    const perto = at(meshDistance(8, 24) + 0.2, 0)
     const snap = computeSnap(assembly, movel.id, movel.wheels, perto)
 
     expect(snap.snapped).toBe(true)
@@ -209,8 +208,10 @@ describe('encaixe (snapping)', () => {
   it('engrenagens em andares diferentes se ignoram', () => {
     addSpurGear(assembly, at(0), 24, 0)
     const emCima = addSpurGear(assembly, at(20), 12, 1)
-    // Sobrepostas vistas de cima, mas em alturas distintas: sem conflito.
-    expect(isPlacementValid(assembly, emCima.id, emCima.wheels, at(0.5), 1)).toBe(true)
+    // Sobrepostas vistas de cima, mas em alturas distintas: sem conflito, desde
+    // que a haste da de cima passe por fora da de baixo.
+    expect(isPlacementValid(assembly, emCima.id, emCima.wheels, at(0.5), 1)).toBe(false)
+    expect(isPlacementValid(assembly, emCima.id, emCima.wheels, at(4.5), 1)).toBe(true)
   })
 
   it('sobra lugar na mesa para uma segunda engrenagem grande', () => {

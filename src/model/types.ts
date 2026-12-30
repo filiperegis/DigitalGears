@@ -94,6 +94,8 @@ export interface PlacedPart {
 
   /** 'belt': as duas peças de polia ligadas. */
   ends?: [PartId, PartId]
+  /** 'belt': sulco que ela ocupa nas polias (índice em BELT_LANES). */
+  lane?: number
   /** 'crank': peça em cujo corpo a manivela está montada. */
   mountedOn?: PartId
   /** 'bevel': direção do eixo de saída, no plano da mesa. */

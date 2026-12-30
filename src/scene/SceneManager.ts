@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { COLORS, TABLE_HALF } from '../config'
 import { CameraRig, type Insets } from './CameraRig'
 import { createTable } from './Grid'
@@ -28,7 +29,9 @@ export class SceneManager {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // Segura os brilhos sem desbotar as cores vivas das peças.
+    this.renderer.toneMapping = THREE.NeutralToneMapping
     this.renderer.domElement.style.touchAction = 'none'
     this.renderer.domElement.style.display = 'block'
     container.appendChild(this.renderer.domElement)
@@ -42,16 +45,22 @@ export class SceneManager {
   }
 
   private setupLights(): void {
-    // Iluminação de brinquedo: céu claro por cima, luz quente principal, e uma
-    // luz de preenchimento fraca para as sombras não ficarem duras demais.
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xcbd9e6, 1.15))
+    // O aço dos eixos só parece aço se tiver um ambiente para refletir. A sala é
+    // gerada por código, sem arquivo para baixar.
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    const room = new RoomEnvironment()
+    this.scene.environment = pmrem.fromScene(room, 0.03).texture
+    this.scene.environmentIntensity = 0.42
+    room.dispose()
+    pmrem.dispose()
 
-    const key = new THREE.DirectionalLight(0xfff4e0, 1.5)
+    const key = new THREE.DirectionalLight(0xfff1dc, 2.1)
     key.position.set(8, 16, 10)
     key.castShadow = true
     key.shadow.mapSize.set(2048, 2048)
     key.shadow.radius = 3
-    key.shadow.bias = -0.0006
+    key.shadow.bias = -0.0004
+    key.shadow.normalBias = 0.02
     const size = TABLE_HALF * 1.4
     key.shadow.camera.left = -size
     key.shadow.camera.right = size
@@ -60,10 +69,6 @@ export class SceneManager {
     key.shadow.camera.near = 1
     key.shadow.camera.far = 60
     this.scene.add(key)
-
-    const fill = new THREE.DirectionalLight(0xdfeaff, 0.45)
-    fill.position.set(-10, 8, -8)
-    this.scene.add(fill)
   }
 
   addFrameListener(listener: (dt: number) => void): void {

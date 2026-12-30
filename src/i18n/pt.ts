@@ -56,6 +56,19 @@ export const t = {
     faltaManivela: 'Primeiro escolha a Manivela e toque numa engrenagem.',
   },
 
+  mesa: {
+    naoCabe: 'Aí não cabe: bateria em outra peça.',
+  },
+
+  correia: {
+    segunda: 'Agora toque na outra polia.',
+    semPolia: 'Correias ligam duas polias.',
+    repetida: 'Essas polias já estão ligadas.',
+    cheia: 'Os três sulcos dessa polia já têm correia.',
+    altura: 'Essas polias estão em alturas diferentes: a correia escaparia.',
+    atravessa: 'Tem alguma coisa no caminho da correia.',
+  },
+
   travou: {
     titulo: 'A máquina travou! 🛑',
     motivo: 'Um círculo de engrenagens não consegue girar. Tire uma peça.',

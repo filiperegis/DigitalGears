@@ -45,8 +45,25 @@ export const SNAP_TOLERANCE = 1.1
  */
 export const MESH_TOLERANCE = 0.02
 
-/** Folga mínima antes de considerar que duas peças se sobrepõem. */
-export const OVERLAP_EPSILON = 0.06
+/** Folga entre peças que não se tocam. */
+export const CLEARANCE = 0.03
+
+/** Altura do dente acima do círculo de passo, em módulos. */
+export const ADDENDUM = 0.9
+
+/** Raio do eixo de aço, igual em todas as peças. */
+export const SHAFT_RADIUS = 0.2
+
+/** Raio da haste com o espaçador que sustenta as peças de andares altos. */
+export const POST_RADIUS = 0.3
+
+/** Quanto a borda da polia passa da linha da correia. */
+export const PULLEY_LIP = 0.12
+
+export const BELT_RADIUS = 0.06
+
+/** Alturas dos sulcos da polia, a partir do centro dela. O do meio é usado primeiro. */
+export const BELT_LANES = [0, 0.14, -0.14] as const
 
 /** Velocidade padrão da manivela no modo "brincar" (rad/s). */
 export const DEFAULT_SPEED = 1.2

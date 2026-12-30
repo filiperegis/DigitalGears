@@ -52,10 +52,11 @@ const BIG_PULLEY = pitchRadius(20)
 /**
  * A trilha. A ordem é o currículo: cada lição usa o que a anterior ensinou.
  *
- * As distâncias não são chutadas — cada montagem inicial deixa um vão que
- * fecha exatamente com as peças liberadas na lição. Por exemplo, o vão de
- * 10,8 das duas primeiras fecha com uma engrenagem de 24 dentes (2×5,4) ou
- * com duas de 12 (3×3,6), e é justamente essa escolha que ensina o sentido.
+ * As distâncias não são chutadas — cada montagem inicial deixa um vão que fecha
+ * com as peças liberadas na lição. O vão de 10,2 das duas primeiras fecha com uma
+ * engrenagem de 24 dentes ou com duas de 12, e é essa escolha que ensina o
+ * sentido. Ele é um pouco MENOR que a soma exata (10,8) de propósito: com a soma
+ * exata, as duas de 12 só fechavam em linha perfeitamente reta.
  */
 export const LESSONS: Lesson[] = [
   {
@@ -65,8 +66,8 @@ export const LESSONS: Lesson[] = [
       'Duas engrenagens só empurram uma à outra quando os dentes se tocam. Complete o caminho entre a manivela e a bandeira.',
     dica: 'Falta uma engrenagem no meio. Experimente a maior que você tem.',
     montagemInicial: [
-      { tag: 'motor', spec: { kind: 'spur', teeth: 12 }, x: -5.4, z: 0, locked: true },
-      { tag: 'bandeira', spec: { kind: 'spur', teeth: 12 }, x: 5.4, z: 0, locked: true, alvo: true },
+      { tag: 'motor', spec: { kind: 'spur', teeth: 12 }, x: -5.1, z: 0, locked: true },
+      { tag: 'bandeira', spec: { kind: 'spur', teeth: 12 }, x: 5.1, z: 0, locked: true, alvo: true },
     ],
     manivelaEm: 'motor',
     pecasDisponiveis: ['spur-24', 'spur-12'],
@@ -79,8 +80,8 @@ export const LESSONS: Lesson[] = [
       'Cada par de dentes que se toca INVERTE o sentido. Faça a bandeira girar para o lado contrário ao da manivela.',
     dica: 'Uma engrenagem no meio dá o mesmo sentido. E se você usar duas?',
     montagemInicial: [
-      { tag: 'motor', spec: { kind: 'spur', teeth: 12 }, x: -5.4, z: 0, locked: true },
-      { tag: 'bandeira', spec: { kind: 'spur', teeth: 12 }, x: 5.4, z: 0, locked: true, alvo: true },
+      { tag: 'motor', spec: { kind: 'spur', teeth: 12 }, x: -5.1, z: 0, locked: true },
+      { tag: 'bandeira', spec: { kind: 'spur', teeth: 12 }, x: 5.1, z: 0, locked: true, alvo: true },
     ],
     manivelaEm: 'motor',
     pecasDisponiveis: ['spur-24', 'spur-12'],

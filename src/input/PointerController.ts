@@ -54,6 +54,9 @@ type Gesture =
       planeY: number
       lastPointerAngle: number
       angle: number
+      /** Velocidade do punho, em rad/s, para o embalo ao soltar. */
+      velocity: number
+      time: number
     }
 
 /**
@@ -181,7 +184,11 @@ export class PointerController {
         const angle = this.angleAround(g.center, g.planeY, point)
         if (angle === null) break
         // Desenrola a volta para o punho poder dar quantas voltas quiser.
-        g.angle += angleDelta(g.lastPointerAngle, angle)
+        const turn = angleDelta(g.lastPointerAngle, angle)
+        const dt = Math.max((event.timeStamp - g.time) / 1000, 0.001)
+        g.velocity = g.velocity * 0.6 + (turn / dt) * 0.4
+        g.time = event.timeStamp
+        g.angle += turn
         g.lastPointerAngle = angle
         this.workshop.setDriverAngle(g.angle)
         break
@@ -212,6 +219,9 @@ export class PointerController {
       case 'orbit':
         // Dedo que parou antes de soltar não deixa inércia.
         if (event.timeStamp - gesture.time < 60) this.rig.fling(gesture.velocity.x, gesture.velocity.y)
+        break
+      case 'crank':
+        this.workshop.releaseCrank(event.timeStamp - gesture.time < 60 ? gesture.velocity : 0)
         break
       case 'part': {
         // Num pointercancel as coordenadas do evento não valem: usa as últimas.
@@ -247,6 +257,7 @@ export class PointerController {
       // Já está no meio de um arrasto: o outro dedo é a mão apoiada na tela.
       if (performance.now() - g.startedAt > PINCH_GRACE_MS) return
       if (g.type === 'part') this.workshop.cancelDrag(g.partId, g.origin)
+      else this.workshop.releaseCrank(0)
     }
     const [[idA, a], [idB, b]] = [...this.pointers.entries()]
     this.gesture = { type: 'pinch', ids: [idA, idB], a, b, heldTwist: 0 }
@@ -302,6 +313,8 @@ export class PointerController {
         planeY,
         lastPointerAngle: angle,
         angle: this.workshop.assembly.driverAngle,
+        velocity: 0,
+        time,
       }
       return
     }
