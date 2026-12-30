@@ -58,7 +58,7 @@ basta acertar a fase quando a montagem muda.
 **Travamento.** Se o solver alcança um corpo por dois caminhos com velocidades
 inconsistentes — um laço com número ímpar de engrenamentos, por exemplo —, a
 máquina está fisicamente impossível: zera o componente inteiro e avisa. É a
-lição 7.
+lição 6.
 
 ## Estrutura
 
@@ -69,12 +69,12 @@ src/
     meshing.ts          raios, distância de encaixe, fase, tangentes de correia
     KinematicSolver.ts  propagação de razão + detecção de travamento
     assembly.ts         peças, encaixe (snapping), conexões, fase
-  scene/        SceneManager (câmera, luz, loop), Grid, PartViews
+  scene/        SceneManager (luz, loop, enquadramento), CameraRig, Grid, PartViews
   parts/        geometria procedural das engrenagens, correias, catálogo
-  input/        PointerController (toque e mouse, raycast, arrasto)
-  ui/           React: HUD, paleta, painel de lição, paywall, diálogos
-  modes/        FreeMode (salvar/abrir) e LessonMode
-  lessons/      as 7 lições declarativas + regras de sucesso
+  input/        PointerController (gestos de toque e mouse)
+  ui/           React: controles, paleta, painel de lição, paywall, diálogos
+  modes/        FreeMode (salvar/abrir, rascunho automático) e LessonMode
+  lessons/      as 6 lições declarativas + regras de sucesso
   services/     localStorage, compra, som
 ```
 
@@ -82,13 +82,26 @@ A fronteira que sustenta o resto: **`model/` não importa Three.js.** É por iss
 que o solver — a parte onde um bug não aparece a olho nu — roda em teste sem
 navegador.
 
+## Gestos
+
+| Gesto | O que faz |
+|---|---|
+| Um dedo numa peça | arrasta a peça |
+| Um dedo no punho amarelo | gira a manivela |
+| Um dedo no resto da tela | gira e inclina a mesa |
+| Dois dedos | arrasta, aproxima e gira a mesa, tudo junto |
+| Toque sem arrastar | usa a ferramenta atual na peça |
+| Centralizar | enquadra a máquina; tocando de novo, a mesa inteira |
+
+No mouse, a roda aproxima e o botão direito (ou shift) arrasta a mesa.
+
 ## Estado das fases do brief
 
 | Fase | Situação |
 |---|---|
 | 1 — Núcleo | pronta |
 | 2 — Peças completas | pronta (compound, cônica, polias (com engrenagem no eixo), correia, travamento) |
-| 3 — Modo Lição | pronta (7 lições, progresso salvo, lição do dia por data) |
+| 3 — Modo Lição | pronta (6 lições, progresso salvo, lição do dia por data) |
 | 4 — Compra + polimento | pronta com **compra simulada** |
 | 5 — Pagamento real | **não feita** (opcional no brief) |
 
@@ -106,12 +119,8 @@ resto do app só depende da interface `EntitlementService`.
 
 ## Pendências conhecidas
 
-- **Ícones PWA:** só existe `public/icon.svg`. Antes de publicar numa loja,
-  gerar PNG 192 e 512 (maskable).
 - **Fase em laços fechados:** um laço com razão consistente pode ficar meio
   dente fora naquela última junção. Não afeta o movimento, só a aparência.
-- **Retrato:** funciona, mas a mesa fica pequena porque o campo horizontal é
-  estreito. Paisagem é o formato preferido.
-- **Teste em tablet real:** a briga entre gesto de câmera e arrasto de peça foi
-  resolvida desligando o orbit enquanto uma peça está agarrada, e verificada com
-  mouse. Vale confirmar no dedo, num tablet de verdade.
+- **Peça cônica:** implementada no modelo, mas fora da paleta e das lições.
+- **Inércia e sensibilidade do giro:** ajustadas em emulação de iPad Mini. Os
+  números ficam no topo de [CameraRig.ts](src/scene/CameraRig.ts).

@@ -103,6 +103,7 @@ export function gearGeometry(
   geometry.rotateX(-Math.PI / 2)
   geometry.computeVertexNormals()
 
+  geometry.userData.shared = true
   gearCache.set(key, geometry)
   return geometry
 }
@@ -136,6 +137,7 @@ export function bevelGearGeometry(
   position.needsUpdate = true
   geometry.computeVertexNormals()
 
+  geometry.userData.shared = true
   bevelCache.set(key, geometry)
   return geometry
 }
@@ -198,6 +200,7 @@ export function pulleySpokeGeometry(
   geometry.rotateX(-Math.PI / 2)
   geometry.computeVertexNormals()
 
+  geometry.userData.shared = true
   spokeCache.set(key, geometry)
   return geometry
 }

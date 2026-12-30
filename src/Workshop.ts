@@ -20,7 +20,7 @@ import {
   syncMeshes,
 } from './model/assembly'
 import { applyDriverAngle, solve } from './model/KinematicSolver'
-import { meshDistance, pitchRadius } from './model/meshing'
+import { meshDistance, outerRadius, pitchRadius } from './model/meshing'
 import { createAssembly, type Assembly, type PartId, type PlacedPart, type Wheel } from './model/types'
 import type { Vec2 } from './model/vec'
 import { specFootprint, type PartSpec } from './parts/partCatalog'
@@ -40,6 +40,8 @@ export interface WorkshopState {
   beltAnchor: PartId | null
   hasCrank: boolean
   partCount: number
+  /** Uma peça está sendo arrastada: a interface se recolhe. */
+  dragging: boolean
   /** Mensagem curta para o toast. */
   message: string | null
   messageKey: number
@@ -93,6 +95,7 @@ export class Workshop {
     beltAnchor: null,
     hasCrank: false,
     partCount: 0,
+    dragging: false,
     message: null,
     messageKey: 0,
   }
@@ -105,7 +108,8 @@ export class Workshop {
   constructor(container: HTMLElement) {
     this.scene = new SceneManager(container)
     this.views = new PartViews(this.scene.scene)
-    this.scene.frameTable()
+    this.scene.machinePoints = () => this.pointsOf(this.assembly.parts.values())
+    this.scene.frameOn('maquina', false)
     this.scene.addFrameListener((dt) => this.tick(dt))
     this.scene.start()
   }
@@ -232,6 +236,8 @@ export class Workshop {
     const part = this.createPart(spec, position, 0)
     this.resolve()
     this.select(part.id)
+    // Com a câmera de perto, a peça nova podia nascer fora da tela.
+    this.scene.reveal(this.pointsOf([part]))
     return part
   }
 
@@ -342,7 +348,7 @@ export class Workshop {
   clear(): void {
     for (const partId of [...this.assembly.parts.keys()]) removePart(this.assembly, partId)
     this.assembly.driverAngle = 0
-    this.patch({ selectedPartId: null, beltAnchor: null, playing: false })
+    this.patch({ selectedPartId: null, beltAnchor: null, playing: false, tool: 'move' })
     this.resolve()
   }
 
@@ -389,7 +395,41 @@ export class Workshop {
     if (!belt) this.toast('Não deu para ligar essas duas.')
   }
 
+  crank(): PlacedPart | undefined {
+    return findCrank(this.assembly)
+  }
+
+  /** Contorno das peças no espaço, para a câmera enquadrar. */
+  private pointsOf(parts: Iterable<PlacedPart>): THREE.Vector3[] {
+    const points: THREE.Vector3[] = []
+    for (const part of parts) {
+      for (const wheel of part.wheels) {
+        const radius = wheel.kind === 'gear' ? outerRadius(wheel.teeth) : wheel.radius * 1.12
+        for (let i = 0; i < 8; i++) {
+          const angle = (i / 8) * Math.PI * 2
+          const x = part.position.x + Math.cos(angle) * radius
+          const z = part.position.z + Math.sin(angle) * radius
+          points.push(new THREE.Vector3(x, 0, z))
+          points.push(new THREE.Vector3(x, wheel.height + GEAR_THICKNESS, z))
+        }
+      }
+    }
+    return points
+  }
+
   // -- arrasto -----------------------------------------------------------------
+
+  beginDrag(partId: PartId): void {
+    this.select(partId)
+    this.patch({ dragging: true })
+  }
+
+  /** Desiste do arrasto e devolve a peça para onde ela estava. */
+  cancelDrag(partId: PartId, origin: { position: Vec2; level: number }): void {
+    movePart(this.assembly, partId, origin.position, origin.level)
+    this.patch({ dragging: false })
+    this.resolve()
+  }
 
   /** Move a peça durante o arrasto, com encaixe e aviso de posição inválida. */
   dragTo(partId: PartId, desired: Vec2): void {
@@ -406,6 +446,7 @@ export class Workshop {
 
   /** Fim do arrasto: aceita a posição ou desfaz se estiver inválida. */
   dropAt(partId: PartId, desired: Vec2, fallback: { position: Vec2; level: number }): void {
+    this.patch({ dragging: false })
     const part = this.assembly.parts.get(partId)
     if (!part || part.locked) return
 
@@ -504,8 +545,9 @@ export class Workshop {
       if (target) attachCrank(this.assembly, target)
     }
 
-    this.patch({ selectedPartId: null, beltAnchor: null })
+    this.patch({ selectedPartId: null, beltAnchor: null, playing: false, tool: 'move' })
     this.resolve()
+    this.scene.frameOn('maquina')
   }
 
   dispose(): void {

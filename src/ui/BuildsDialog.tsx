@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { t } from '../i18n/pt'
 import type { SavedBuild } from '../Workshop'
+import { ConfirmButton } from './ConfirmButton'
 
 /** Salvar e abrir montagens do Modo Livre. */
 export function BuildsDialog({
@@ -37,7 +38,7 @@ export function BuildsDialog({
               maxLength={40}
               aria-label={t.livre.nome}
             />
-            <div className="acoes" style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <div className="acoes">
               <button className="botao destaque" onClick={() => onSave(name)} disabled={!name.trim()}>
                 <span className="icone">💾</span>
                 <span>{t.livre.salvar}</span>
@@ -57,13 +58,18 @@ export function BuildsDialog({
                   {build.parts.length} peças · {new Date(build.savedAt).toLocaleDateString('pt-BR')}
                 </span>
               </span>
-              <span style={{ display: 'flex', gap: 8 }}>
-                <button className="botao compacto" onClick={() => onOpen(build.name)}>
-                  <span className="icone">📂</span>
+              <span className="acoes-item">
+                <button className="botao" onClick={() => onOpen(build.name)}>
+                  {t.livre.abrir}
                 </button>
-                <button className="botao compacto" onClick={() => onDelete(build.name)}>
+                <ConfirmButton
+                  className="botao"
+                  label={t.livre.apagar}
+                  question={t.livre.confirmarApagar}
+                  onConfirm={() => onDelete(build.name)}
+                >
                   <span className="icone">🗑️</span>
-                </button>
+                </ConfirmButton>
               </span>
             </div>
           ))}

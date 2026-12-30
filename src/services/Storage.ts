@@ -51,7 +51,15 @@ export const Storage = {
   saveBuild(build: SavedBuild): boolean {
     const builds = Storage.listBuilds().filter((b) => b.name !== build.name)
     builds.unshift(build)
-    return write(STORAGE_KEYS.builds, builds.slice(0, 20))
+    return write(STORAGE_KEYS.builds, builds)
+  },
+  /** A máquina que está na mesa do modo livre, guardada sozinha a cada mudança. */
+  draft(): SavedBuild | null {
+    const draft = read<SavedBuild | null>(STORAGE_KEYS.draft, null)
+    return draft && Array.isArray(draft.parts) && draft.v <= SAVE_FORMAT_VERSION ? draft : null
+  },
+  saveDraft(build: SavedBuild): void {
+    write(STORAGE_KEYS.draft, build)
   },
   deleteBuild(name: string): void {
     write(

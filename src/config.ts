@@ -77,6 +77,7 @@ export const STORAGE_KEYS = {
   builds: 'digitalgears.builds',
   lessonProgress: 'digitalgears.lessonProgress',
   settings: 'digitalgears.settings',
+  draft: 'digitalgears.draft',
 } as const
 
 /** Versão do formato de save. Subir junto com mudanças incompatíveis. */

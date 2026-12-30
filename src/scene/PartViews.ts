@@ -70,13 +70,19 @@ export class PartViews {
     for (const part of assembly.parts.values()) {
       const signature = signatureOf(assembly, part)
       const existing = this.views.get(part.id)
-      if (existing && existing.signature === signature) continue
+      if (existing && existing.signature === signature) {
+        // Arrastar só muda a posição: mover a view pronta em vez de refazer
+        // malhas e materiais a cada movimento do dedo.
+        this.place(existing, assembly, part)
+        continue
+      }
       if (existing) {
         this.disposeView(existing)
         this.views.delete(part.id)
       }
       const view = this.buildView(assembly, part)
       view.signature = signature
+      this.place(view, assembly, part)
       this.views.set(part.id, view)
       this.group.add(view.root)
     }
@@ -150,19 +156,26 @@ export class PartViews {
     view.root.traverse((node) => {
       const mesh = node as THREE.Mesh
       if (!mesh.isMesh) return
-      // Geometrias de engrenagem são compartilhadas via cache; só descarta as
-      // que foram criadas para esta view.
-      if (mesh.userData.ownGeometry) mesh.geometry.dispose()
+      // As geometrias dos caches de GearGeometry são de todo mundo; o resto
+      // pertence a esta view e vaza memória de vídeo se não for descartado.
+      if (!mesh.geometry.userData.shared) mesh.geometry.dispose()
       const material = mesh.material
       if (Array.isArray(material)) material.forEach((m) => m.dispose())
       else material.dispose()
     })
   }
 
+  /** Põe a view no lugar da peça. A manivela segue a peça em que está montada. */
+  private place(view: PartView, assembly: Assembly, part: PlacedPart): void {
+    // A correia é desenhada em coordenadas da mesa.
+    if (part.kind === 'belt') return
+    const anchor = (part.mountedOn && assembly.parts.get(part.mountedOn)) || part
+    view.root.position.set(anchor.position.x, 0, anchor.position.z)
+  }
+
   private buildView(assembly: Assembly, part: PlacedPart): PartView {
     const view: PartView = { root: new THREE.Group(), rotating: [], materials: [], signature: '' }
     view.root.userData.partId = part.id
-    view.root.position.set(part.position.x, 0, part.position.z)
 
     switch (part.kind) {
       case 'spur':
@@ -243,7 +256,7 @@ export class PartViews {
     view.root.add(gear)
     view.rotating.push({ object: gear, bodyId: w.bodyId, base: new THREE.Quaternion(), axis: UP.clone() })
 
-    this.addAxle(view, part, w.height, hubRadius(w.teeth))
+    this.addAxle(view, part, [{ height: w.height, radius: hubRadius(w.teeth) }])
   }
 
   private buildCompound(view: PartView, part: PlacedPart): void {
@@ -262,8 +275,11 @@ export class PartViews {
         axis: UP.clone(),
       })
     }
-    const top = part.wheels[part.wheels.length - 1]
-    this.addAxle(view, part, top.height, hubRadius(part.wheels[0].teeth))
+    this.addAxle(
+      view,
+      part,
+      part.wheels.map((w) => ({ height: w.height, radius: hubRadius(w.teeth) })),
+    )
   }
 
   private buildBevel(view: PartView, part: PlacedPart): void {
@@ -318,7 +334,7 @@ export class PartViews {
     post.userData.partId = part.id
     view.root.add(post)
 
-    this.addAxle(view, part, inWheel.height, 0.18)
+    this.addAxle(view, part, [{ height: inWheel.height, radius: 0.18 }])
   }
 
   private buildPulley(view: PartView, part: PlacedPart): void {
@@ -355,7 +371,7 @@ export class PartViews {
       base: new THREE.Quaternion(),
       axis: UP.clone(),
     })
-    this.addAxle(view, part, w.height, 0.16)
+    this.addAxle(view, part, [{ height: w.height, radius: 0.16 }])
   }
 
   /**
@@ -407,11 +423,13 @@ export class PartViews {
       axis: UP.clone(),
     })
 
-    this.addAxle(view, part, pulley.height, hubRadius(gear.teeth))
+    this.addAxle(view, part, [
+      { height: gear.height, radius: hubRadius(gear.teeth) },
+      { height: pulley.height, radius: 0.16 },
+    ])
   }
 
   private buildBelt(view: PartView, assembly: Assembly, part: PlacedPart): void {
-    view.root.position.set(0, 0, 0)
     if (!part.ends) return
     const [aId, bId] = part.ends
     const a = assembly.parts.get(aId)
@@ -420,7 +438,10 @@ export class PartViews {
     const wb = b && pulleyWheelOf(b)
     if (!a || !b || !wa || !wb) return
 
-    const shape = buildBeltGeometry(a.position, wa.radius, b.position, wb.radius, wa.height)
+    const shape = buildBeltGeometry(
+      { center: a.position, radius: wa.radius, height: wa.height },
+      { center: b.position, radius: wb.radius, height: wb.height },
+    )
     if (!shape) return
 
     const mesh = new THREE.Mesh(
@@ -429,7 +450,6 @@ export class PartViews {
     )
     mesh.castShadow = true
     mesh.userData.partId = part.id
-    mesh.userData.ownGeometry = true
     view.root.add(mesh)
   }
 
@@ -472,7 +492,6 @@ export class PartViews {
     handle.userData.role = 'crankHandle'
     group.add(handle)
 
-    view.root.position.set(target.position.x, 0, target.position.z)
     view.root.add(group)
     view.handle = handle
     view.armLength = armLength
@@ -484,23 +503,22 @@ export class PartViews {
     })
   }
 
-  /** Eixo visível: cubo central e, para peças levantadas, o poste até a mesa. */
-  private addAxle(view: PartView, part: PlacedPart, height: number, radius: number): void {
+  /** Eixo visível: um cubo que preenche o furo de cada roda e o poste até a mesa. */
+  private addAxle(view: PartView, part: PlacedPart, hubs: { height: number; radius: number }[]): void {
     const material = this.material(view, COLORS.hub, { roughness: 0.55, metalness: 0.2 })
-
-    const hub = new THREE.Mesh(hubGeometry(radius * 0.92, GEAR_THICKNESS * 1.25), material)
-    hub.position.y = height
-    hub.userData.partId = part.id
-    view.root.add(hub)
-
-    const bottom = height - GEAR_THICKNESS / 2
-    if (bottom > 0.01) {
-      const post = new THREE.Mesh(hubGeometry(radius * 0.72, bottom), material)
-      post.position.y = bottom / 2
-      post.castShadow = true
-      post.userData.partId = part.id
-      view.root.add(post)
+    const add = (radius: number, height: number, y: number) => {
+      const mesh = new THREE.Mesh(hubGeometry(radius, height), material)
+      mesh.position.y = y
+      mesh.castShadow = true
+      mesh.userData.partId = part.id
+      view.root.add(mesh)
     }
+
+    for (const hub of hubs) add(hub.radius * 0.92, GEAR_THICKNESS * 1.25, hub.height)
+
+    const top = Math.max(...hubs.map((hub) => hub.height))
+    const bottom = top - GEAR_THICKNESS / 2
+    if (bottom > 0.01) add(Math.min(...hubs.map((hub) => hub.radius)) * 0.72, bottom, bottom / 2)
   }
 }
 
@@ -520,16 +538,16 @@ function highlightColor(kind: HighlightKind): number {
 }
 
 /**
- * Muda quando a geometria da peça precisa ser refeita (posição, andar, dentes,
- * ou — no caso da correia — a posição das polias das pontas).
+ * Muda quando a geometria da peça precisa ser refeita: andar, dentes ou, no caso
+ * da correia, a posição das polias das pontas. A posição da própria peça fica de
+ * fora de propósito (ver `place`).
  */
 function signatureOf(assembly: Assembly, part: PlacedPart): string {
   const base = [
     part.kind,
     part.color,
     part.marker ?? '',
-    part.position.x.toFixed(4),
-    part.position.z.toFixed(4),
+    part.bodies.join(','),
     part.outAxisAngle?.toFixed(4) ?? '',
     part.wheels.map((w) => `${w.kind}:${w.teeth}:${w.radius.toFixed(3)}:${w.height.toFixed(3)}`).join(','),
   ]
@@ -538,15 +556,16 @@ function signatureOf(assembly: Assembly, part: PlacedPart): string {
     for (const id of part.ends) {
       const end = assembly.parts.get(id)
       const wheel = end && pulleyWheelOf(end)
-      base.push(end && wheel ? `${end.position.x.toFixed(4)},${end.position.z.toFixed(4)},${wheel.radius}` : 'x')
+      base.push(end && wheel ? `${end.position.x.toFixed(4)},${end.position.z.toFixed(4)},${wheel.radius},${wheel.height}` : 'x')
     }
   }
 
   if (part.kind === 'crank') {
     const target = part.mountedOn ? assembly.parts.get(part.mountedOn) : undefined
     base.push(part.mountedOn ?? '')
-    base.push(target ? `${target.position.x.toFixed(4)},${target.position.z.toFixed(4)}` : 'x')
-    base.push(target ? String(target.wheels[target.wheels.length - 1].height) : 'x')
+    base.push(assembly.driverBodyId ?? '')
+    const wheel = target?.wheels[target.wheels.length - 1]
+    base.push(wheel ? `${wheel.height},${wheel.radius}` : 'x')
   }
 
   return base.join('|')

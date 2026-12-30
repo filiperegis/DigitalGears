@@ -2,6 +2,13 @@ import { t } from '../i18n/pt'
 import { LESSONS, lessonOfTheDay, unlockedLessons } from '../lessons/lessons'
 import { Storage } from '../services/Storage'
 
+/** iPad ou iPhone aberto no navegador, e não pelo ícone da tela de início. */
+function canInstallOnIOS(): boolean {
+  // O iPad se apresenta como Mac; o que o entrega é a tela de toque.
+  const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  return ios && !window.matchMedia('(display-mode: standalone)').matches
+}
+
 /** Menu principal: lição do dia em destaque, trilha completa e modo livre. */
 export function MenuScreen({
   onLesson,
@@ -20,18 +27,33 @@ export function MenuScreen({
 
   return (
     <div className="tela">
-      <div className="cartao">
-        <h1>
-          {t.appName} <span aria-hidden>⚙️</span>
-        </h1>
-        <p className="sub">{t.tagline}</p>
+      <div className="cartao largo">
+        <div className="topo">
+          <div>
+            <h1>
+              {t.appName} <span aria-hidden>⚙️</span>
+            </h1>
+            <p className="sub">{t.tagline}</p>
+          </div>
+          {canClose && (
+            <button className="link" onClick={onClose}>
+              {t.menu.voltar}
+            </button>
+          )}
+        </div>
 
-        <button className="botao destaque" onClick={() => onLesson(today.id)}>
-          <span className="icone">📅</span>
-          <span>
-            {t.menu.licaoDoDia}: {today.titulo}
-          </span>
-        </button>
+        <div className="acoes">
+          <button className="botao destaque" onClick={() => onLesson(today.id)}>
+            <span className="icone">📅</span>
+            <span>
+              {t.menu.licaoDoDia}: {today.titulo}
+            </span>
+          </button>
+          <button className="botao" onClick={onFreeMode}>
+            <span className="icone">🧰</span>
+            <span>{t.menu.modoLivre}</span>
+          </button>
+        </div>
 
         <div className="lista">
           {LESSONS.map((lesson, index) => {
@@ -60,18 +82,7 @@ export function MenuScreen({
           })}
         </div>
 
-        <button className="botao" onClick={onFreeMode}>
-          <span className="icone">🧰</span>
-          <span>{t.menu.modoLivre}</span>
-        </button>
-
-        {canClose && (
-          <div className="rodape">
-            <button className="link" onClick={onClose}>
-              {t.menu.voltar}
-            </button>
-          </div>
-        )}
+        {canInstallOnIOS() && <p className="aviso">{t.dicas.instalar}</p>}
       </div>
     </div>
   )

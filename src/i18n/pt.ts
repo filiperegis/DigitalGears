@@ -41,12 +41,24 @@ export const t = {
     correia: 'Correia',
     apagar: 'Apagar',
     limpar: 'Limpar mesa',
+    confirmarLimpar: 'Limpar tudo?',
     salvar: 'Salvar',
     abrir: 'Abrir',
     som: 'Som',
+    ligado: 'ligado',
+    desligado: 'desligado',
     menu: 'Menu',
+    menuPrincipal: 'Lições e modos',
     pecas: 'Peças',
+    esconderPecas: 'Esconder peças',
     enquadrar: 'Centralizar',
+    ferramentas: 'Ferramentas',
+    faltaManivela: 'Primeiro escolha a Manivela e toque numa engrenagem.',
+  },
+
+  travou: {
+    titulo: 'A máquina travou! 🛑',
+    motivo: 'Um círculo de engrenagens não consegue girar. Tire uma peça.',
   },
 
   licao: {
@@ -57,7 +69,8 @@ export const t = {
     proxima: 'Próxima lição',
     conseguiu: 'Você conseguiu! 🎉',
     jaFeita: 'Você já tinha resolvido esta. Boa!',
-    sair: 'Sair da lição',
+    sair: 'Outras lições',
+    minimizar: 'Esconder o desafio',
   },
 
   livre: {
@@ -67,11 +80,15 @@ export const t = {
     salvar: 'Salvar',
     abrir: 'Abrir',
     apagar: 'Apagar',
+    confirmarApagar: 'Apagar?',
     cancelar: 'Cancelar',
   },
 
   dicas: {
-    arraste: 'Arraste as peças para encaixar. Um dedo no vazio gira a mesa.',
-    manivela: 'Gire o punho amarelo com o dedo — ou aperte Brincar.',
+    comecar: 'Toque numa peça para colocar na mesa.',
+    gestos: 'Um dedo gira a mesa. Dois dedos movem, aproximam e giram.',
+    manivela: 'Agora escolha a Manivela e toque numa engrenagem.',
+    instalar:
+      'No iPad, toque em Compartilhar e em Adicionar à Tela de Início: o app abre em tela cheia e suas máquinas ficam guardadas.',
   },
 } as const

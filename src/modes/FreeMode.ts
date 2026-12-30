@@ -2,11 +2,32 @@ import { Storage } from '../services/Storage'
 import type { SavedBuild, Workshop } from '../Workshop'
 
 /**
- * Modo Livre: mesa aberta. A montagem em si vive no Workshop; aqui ficam só as
- * montagens salvas.
+ * Modo Livre: mesa aberta. A montagem em si vive no Workshop; aqui ficam as
+ * montagens salvas e o rascunho, que devolve a mesa como ela foi deixada depois
+ * de uma lição, de fechar o app ou de o Safari descartar a aba.
  */
 export class FreeMode {
+  private active = false
+
   constructor(private readonly workshop: Workshop) {}
+
+  enter(): void {
+    if (this.active) return
+    const draft = Storage.draft()
+    if (draft) this.workshop.load(draft)
+    else this.workshop.clear()
+    this.workshop.scene.frameOn('maquina')
+    this.active = true
+  }
+
+  /** Chamar ANTES de uma lição limpar a mesa, para ela não virar o rascunho. */
+  leave(): void {
+    this.active = false
+  }
+
+  autosave(): void {
+    if (this.active) Storage.saveDraft(this.workshop.serialize(''))
+  }
 
   list(): SavedBuild[] {
     return Storage.listBuilds()

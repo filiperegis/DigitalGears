@@ -9,12 +9,14 @@ import { entitlement } from '../services/EntitlementService'
 import { Storage } from '../services/Storage'
 import { Workshop, type SavedBuild, type Tool, type WorkshopState } from '../Workshop'
 import { BuildsDialog } from './BuildsDialog'
-import { HUD } from './HUD'
+import { FrameButton, MainMenu, PlayBar, ToolBar } from './HUD'
 import { LessonPanel } from './LessonPanel'
 import { MenuScreen } from './MenuScreen'
 import { Palette } from './Palette'
 import { Paywall } from './Paywall'
 import { Toast } from './Toast'
+import { useAutoUpdate } from './useAutoUpdate'
+import { useInsets } from './useInsets'
 
 type Screen = 'menu' | 'play'
 type Mode = 'free' | 'lesson'
@@ -23,6 +25,7 @@ const FREE_TOOLS: Tool[] = ['crank', 'belt', 'delete']
 
 export function App() {
   const container = useRef<HTMLDivElement>(null)
+  const ui = useRef<HTMLDivElement>(null)
   const workshopRef = useRef<Workshop | null>(null)
   const lessonModeRef = useRef<LessonMode | null>(null)
   const freeModeRef = useRef<FreeMode | null>(null)
@@ -36,6 +39,10 @@ export function App() {
   const [dialog, setDialog] = useState<'save' | 'open' | null>(null)
   const [builds, setBuilds] = useState<SavedBuild[]>([])
   const [soundOn, setSoundOn] = useState(() => Storage.settings().soundOn)
+  const [lessonOpen, setLessonOpen] = useState(true)
+
+  useAutoUpdate(!unlocked || (screen === 'menu' && dialog === null))
+  useInsets(ui, workshopRef.current, ready && screen === 'play')
 
   // O palco 3D só nasce depois do desbloqueio: nada de criar contexto WebGL
   // atrás de uma tela que cobre tudo.
@@ -46,7 +53,10 @@ export function App() {
     const lessons = new LessonMode(workshop)
     const free = new FreeMode(workshop)
 
-    workshop.onAssemblyChanged = () => lessons.check()
+    workshop.onAssemblyChanged = () => {
+      lessons.check()
+      free.autosave()
+    }
     lessons.onStateChange = setLessonState
 
     workshopRef.current = workshop
@@ -78,26 +88,30 @@ export function App() {
   // Ronronar acompanha a máquina: liga quando gira, cala quando para ou trava.
   useEffect(() => {
     if (!state) return
-    audio.setPurr(state.playing && !state.jammed ? state.speed : 0)
-  }, [state?.playing, state?.speed, state?.jammed, state])
+    const running = screen === 'play' && state.playing && state.hasCrank && !state.jammed
+    audio.setPurr(running ? state.speed : 0)
+  }, [state, screen, soundOn])
 
   useEffect(() => () => audio.stopPurr(), [])
 
   const openLesson = useCallback((id: string) => {
+    freeModeRef.current?.leave()
     lessonModeRef.current?.load(id)
+    setLessonOpen(true)
     setMode('lesson')
     setScreen('play')
   }, [])
 
   const openFreeMode = useCallback(() => {
     lessonModeRef.current?.exit()
-    workshopRef.current?.clear()
+    freeModeRef.current?.enter()
     setLessonState(null)
     setMode('free')
     setScreen('play')
   }, [])
 
   const pickPart = useCallback((item: PaletteItem) => {
+    setLessonOpen(false)
     const created = workshopRef.current?.spawn(item.spec)
     if (created) audio.click(700)
   }, [])
@@ -120,68 +134,93 @@ export function App() {
     if (next) audio.click()
   }
 
+  function openDialog(kind: 'save' | 'open') {
+    setBuilds(freeModeRef.current?.list() ?? [])
+    setDialog(kind)
+  }
+
   if (!unlocked) {
     return <Paywall onUnlocked={() => setUnlocked(true)} />
   }
 
   const workshop = workshopRef.current
 
+  function togglePlay() {
+    if (!workshop || !state) return
+    if (!state.hasCrank) workshop.toast(t.hud.faltaManivela)
+    else if (!state.jammed) workshop.setPlaying(!state.playing)
+  }
+
   return (
     <>
-      <div className="palco" ref={container} />
+      {/* O primeiro toque na mesa recolhe o enunciado: a tela passa a ser dela. */}
+      <div className="palco" ref={container} onPointerDown={() => setLessonOpen(false)} />
 
-      {ready && state && screen === 'play' && (
-        <div className="ui">
-          <HUD
-            state={state}
-            tools={tools}
-            soundOn={soundOn}
-            actions={{
-              onTogglePlay: () => workshop?.setPlaying(!state.playing),
-              onSpeed: (value) => workshop?.setSpeed(value),
-              onTool: (tool) => workshop?.setTool(tool),
-              onMenu: () => setScreen('menu'),
-              onFrame: () => workshop?.scene.frameTable(),
-              onToggleSound: toggleSound,
-              ...(mode === 'free'
-                ? {
-                    onClear: () => workshop?.clear(),
-                    onSave: () => {
-                      setBuilds(freeModeRef.current?.list() ?? [])
-                      setDialog('save')
-                    },
-                    onOpen: () => {
-                      setBuilds(freeModeRef.current?.list() ?? [])
-                      setDialog('open')
-                    },
-                  }
-                : {}),
-            }}
-          />
-
-          {mode === 'lesson' && lessonState && (
-            <LessonPanel
-              state={lessonState}
-              hasNext={lessonModeRef.current?.next() !== null}
-              onRestart={() => lessonModeRef.current?.restart()}
-              onNext={() => {
-                const next = lessonModeRef.current?.next()
-                if (next) openLesson(next.id)
+      {ready && workshop && state && screen === 'play' && (
+        <div className={`ui ${state.dragging ? 'arrastando' : ''}`} ref={ui}>
+          <div className="lateral" data-borda="esquerda">
+            <MainMenu
+              soundOn={soundOn}
+              empty={state.partCount === 0}
+              actions={{
+                onMenu: () => setScreen('menu'),
+                onToggleSound: toggleSound,
+                ...(mode === 'free' && {
+                  onClear: () => workshop.clear(),
+                  onSave: () => openDialog('save'),
+                  onOpen: () => openDialog('open'),
+                }),
               }}
-              onExit={() => setScreen('menu')}
             />
-          )}
+            <ToolBar tools={tools} current={state.tool} onTool={(tool) => workshop.setTool(tool)} />
+            <FrameButton onFrame={() => workshop.scene.center()} />
+          </div>
 
-          <div className="barra-baixo">
+          <div className="alto">
+            {mode === 'lesson' && lessonState && (
+              <LessonPanel
+                state={lessonState}
+                open={lessonOpen}
+                onOpen={setLessonOpen}
+                hasNext={lessonModeRef.current?.next() !== null}
+                onRestart={() => lessonModeRef.current?.restart()}
+                onNext={() => {
+                  const next = lessonModeRef.current?.next()
+                  if (next) openLesson(next.id)
+                }}
+                onExit={() => setScreen('menu')}
+              />
+            )}
+            {state.jammed && !(mode === 'lesson' && lessonOpen) && (
+              <div className="faixa travou" role="alert">
+                <strong>{t.travou.titulo}</strong>
+                <small>{t.travou.motivo}</small>
+              </div>
+            )}
+            {mode === 'free' && state.partCount === 0 && (
+              <div className="faixa">
+                <strong>{t.dicas.comecar}</strong>
+                <small>{t.dicas.gestos}</small>
+              </div>
+            )}
+            {mode === 'free' && state.partCount > 1 && !state.hasCrank && state.tool !== 'crank' && (
+              <div className="faixa">
+                <strong>{t.dicas.manivela}</strong>
+              </div>
+            )}
+          </div>
+
+          <div className="base" data-borda="base">
+            <PlayBar
+              state={state}
+              onTogglePlay={togglePlay}
+              onSpeed={(value) => workshop.setSpeed(value)}
+            />
+          </div>
+
+          <div className="lado-pecas" data-borda="paleta">
             <Palette allowed={allowedParts} onPick={pickPart} />
           </div>
-        </div>
-      )}
-
-      {state?.jammed && (
-        <div className="aviso-travou">
-          A máquina travou! 🛑
-          <small>Um círculo de engrenagens não consegue girar. Tire uma peça.</small>
         </div>
       )}
 
@@ -215,12 +254,6 @@ export function App() {
           }}
           onClose={() => setDialog(null)}
         />
-      )}
-
-      {ready && screen === 'play' && !state?.hasCrank && mode === 'free' && (
-        <div className="toast" style={{ bottom: '30%' }}>
-          {t.dicas.arraste}
-        </div>
       )}
     </>
   )

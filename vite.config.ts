@@ -36,13 +36,15 @@ export default defineConfig({
         theme_color: '#7fc8f5',
         background_color: '#eaf4fb',
         display: 'standalone',
-        orientation: 'landscape',
+        orientation: 'any',
         scope: BASE,
         start_url: BASE,
-        // Só SVG por enquanto: é o que existe de verdade em public/.
-        // Antes de publicar numa loja, gerar também PNG 192 e 512 (maskable),
-        // que algumas plataformas exigem.
-        icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+        icons: [
+          { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       },
     }),
   ],

@@ -61,6 +61,7 @@ export class LessonMode {
 
     this.workshop.setTool('move')
     this.workshop.resolve()
+    this.workshop.scene.frameOn('maquina')
     this.emit()
   }
 
@@ -76,7 +77,6 @@ export class LessonMode {
     const alreadyDone = Storage.completedLessons().includes(this.current.id)
     Storage.markLessonComplete(this.current.id)
     audio.success()
-    this.workshop.toast('Você conseguiu! 🎉')
     this.emit(alreadyDone)
   }
 

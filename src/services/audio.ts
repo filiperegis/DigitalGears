@@ -73,13 +73,14 @@ class AudioService {
 
   /** Ronronar contínuo enquanto a máquina gira; o tom acompanha a velocidade. */
   setPurr(speed: number): void {
-    const ctx = this.ensureContext()
-    if (!ctx) return
-
+    // Antes de abrir o contexto: parado não há som, e abrir áudio sem um toque
+    // do usuário deixa o contexto suspenso no Safari.
     if (speed <= 0) {
       this.stopPurr()
       return
     }
+    const ctx = this.ensureContext()
+    if (!ctx) return
     if (!this.purr) {
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()

@@ -17,17 +17,24 @@ export interface BeltShape {
 
 const BELT_RADIUS = 0.09
 
-export function buildBeltGeometry(
-  centerA: Vec2,
-  radiusA: number,
-  centerB: Vec2,
-  radiusB: number,
-  height: number,
-): BeltShape | null {
-  const path = beltPath(centerA, radiusA, centerB, radiusB)
+/** Uma ponta da correia: a polia que ela abraça. */
+export interface BeltEnd {
+  center: Vec2
+  radius: number
+  height: number
+}
+
+export function buildBeltGeometry(a: BeltEnd, b: BeltEnd): BeltShape | null {
+  const path = beltPath(a.center, a.radius, b.center, b.radius)
   if (!path) return null
 
-  const points = path.points.map((p) => new THREE.Vector3(p.x, height, p.z))
+  // A primeira metade dos pontos abraça a polia A e a segunda, a B. Cada arco
+  // fica na altura da sua polia: uma polia comum e a de cima de uma engrenagem
+  // com polia estão em andares diferentes, e a correia desce de uma para a outra.
+  const half = path.points.length / 2
+  const points = path.points.map(
+    (p, i) => new THREE.Vector3(p.x, i < half ? a.height : b.height, p.z),
+  )
   const curve = new THREE.CatmullRomCurve3(points, true, 'centripetal', 0)
 
   const stretch = Math.max(1, path.length / path.restLength)

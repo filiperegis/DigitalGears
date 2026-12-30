@@ -1,54 +1,40 @@
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { COLORS, TABLE_HALF } from '../config'
+import { CameraRig, type Insets } from './CameraRig'
 import { createTable } from './Grid'
 
 /** Maior passo de tempo aceito num frame — evita salto ao voltar de outra aba. */
 const MAX_DELTA = 1 / 20
 
+/** O que está enquadrado agora. `null` = a criança mexeu na câmera. */
+export type Framing = 'maquina' | 'mesa' | null
+
 export class SceneManager {
   readonly scene = new THREE.Scene()
-  readonly camera: THREE.PerspectiveCamera
   readonly renderer: THREE.WebGLRenderer
-  readonly controls: OrbitControls
-  readonly table: THREE.Group
+  readonly rig = new CameraRig()
 
   private frame = 0
   private lastTime = 0
+  private framing: Framing = null
   private readonly onFrame: Array<(dt: number) => void> = []
   private readonly resizeObserver: ResizeObserver
 
+  /** Pontos que a máquina montada ocupa; quem sabe disso é o Workshop. */
+  machinePoints: () => THREE.Vector3[] = () => []
+
   constructor(private readonly container: HTMLElement) {
     this.scene.background = new THREE.Color(COLORS.background)
-    // A névoa só amacia o fundo distante: a mesa inteira precisa ficar nítida.
-    this.scene.fog = new THREE.Fog(COLORS.background, TABLE_HALF * 3.5, TABLE_HALF * 7)
-
-    this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200)
-    this.camera.position.set(0, 15, 15)
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     this.renderer.domElement.style.touchAction = 'none'
     this.renderer.domElement.style.display = 'block'
     container.appendChild(this.renderer.domElement)
 
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement)
-    this.controls.enableDamping = true
-    this.controls.dampingFactor = 0.12
-    this.controls.minDistance = 6
-    this.controls.maxDistance = 60
-    // Não deixa a câmera passar por baixo da mesa: some com as peças e confunde.
-    this.controls.maxPolarAngle = Math.PI * 0.48
-    this.controls.minPolarAngle = 0.1
-    this.controls.target.set(0, 0, 0)
-    // Um dedo orbita, dois dedos dão zoom e pan — como pede a especificação.
-    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }
-
     this.setupLights()
-    this.table = createTable()
-    this.scene.add(this.table)
+    this.scene.add(createTable())
 
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
@@ -91,8 +77,8 @@ export class SceneManager {
       const dt = Math.min((now - this.lastTime) / 1000, MAX_DELTA)
       this.lastTime = now
       for (const listener of this.onFrame) listener(dt)
-      this.controls.update()
-      this.renderer.render(this.scene, this.camera)
+      this.rig.update(dt)
+      this.renderer.render(this.scene, this.rig.camera)
     }
     this.frame = requestAnimationFrame(tick)
   }
@@ -100,69 +86,73 @@ export class SceneManager {
   resize(): void {
     const width = this.container.clientWidth || window.innerWidth
     const height = this.container.clientHeight || window.innerHeight
-    this.camera.aspect = width / height
-    this.camera.updateProjectionMatrix()
-    this.renderer.setSize(width, height, false)
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    // O setSize PRECISA escrever o tamanho CSS (terceiro argumento ausente).
+    // Com `false`, numa tela retina o canvas aparece com o dobro do tamanho, só
+    // o quarto superior esquerdo fica visível e o centro da cena vai parar no
+    // canto da tela. Em monitor comum (densidade 1) o erro é invisível.
+    this.renderer.setSize(width, height)
+    this.rig.setViewport(width, height)
+    this.reframe()
+    this.renderer.render(this.scene, this.rig.camera)
   }
 
-  /**
-   * Enquadra a mesa inteira, seja qual for o formato da tela.
-   *
-   * Em vez de deduzir a distância por fórmula — a perspectiva faz a borda
-   * PRÓXIMA da mesa crescer muito mais do que a fórmula simples prevê —,
-   * afasta a câmera aos poucos e projeta os cantos até todos caberem. É barato
-   * (roda só ao abrir e no botão de centralizar) e não tem como errar.
-   */
-  frameTable(): void {
-    const elevation = THREE.MathUtils.degToRad(46)
-    const edge = TABLE_HALF * 1.06
-    // Cantos da mesa, mais um nível acima para as peças altas não encostarem
-    // no topo da tela.
-    const corners: THREE.Vector3[] = []
-    for (const y of [0, 2.5]) {
-      for (const x of [-edge, edge]) {
-        for (const z of [-edge, edge]) corners.push(new THREE.Vector3(x, y, z))
-      }
-    }
-
-    let distance = this.controls.minDistance
-    while (distance < this.controls.maxDistance) {
-      if (this.cornersFit(corners, distance, elevation)) break
-      distance *= 1.05
-    }
-    distance = Math.min(distance, this.controls.maxDistance)
-
-    this.camera.position.set(0, Math.sin(elevation) * distance, Math.cos(elevation) * distance)
-    this.camera.lookAt(0, 0, 0)
-    this.controls.target.set(0, 0, 0)
-
-    // Mata a inércia pendente antes de fixar o enquadramento: sem isso, um
-    // giro recém-solto continua amortecendo e leva a câmera embora logo depois
-    // de centralizar. Um update sem damping zera o resíduo.
-    this.controls.enableDamping = false
-    this.controls.update()
-    this.controls.enableDamping = true
-    this.controls.update()
+  /** Avisa quanto da borda da tela está coberto por controles. */
+  setInsets(insets: Insets): void {
+    this.rig.setInsets(insets)
+    this.reframe()
   }
 
-  private cornersFit(corners: THREE.Vector3[], distance: number, elevation: number): boolean {
-    this.camera.position.set(0, Math.sin(elevation) * distance, Math.cos(elevation) * distance)
-    this.camera.lookAt(0, 0, 0)
-    this.camera.updateMatrixWorld(true)
-    this.camera.updateProjectionMatrix()
+  // -- enquadramento ------------------------------------------------------------
 
-    const probe = new THREE.Vector3()
-    return corners.every((corner) => {
-      probe.copy(corner).project(this.camera)
-      return Math.abs(probe.x) <= 1 && Math.abs(probe.y) <= 1
-    })
+  /** A criança mexeu na câmera: a partir daqui a vista é dela. */
+  releaseFraming(): void {
+    this.framing = null
+  }
+
+  /** Enquadra a máquina; se ela já está enquadrada, mostra a mesa inteira. */
+  center(): void {
+    this.frameOn(this.framing === 'maquina' ? 'mesa' : 'maquina')
+  }
+
+  frameOn(framing: 'maquina' | 'mesa', animate = true): void {
+    const points = framing === 'mesa' ? tablePoints() : this.machineArea()
+    this.rig.goTo(this.rig.viewFitting(points), animate)
+    this.framing = framing
+  }
+
+  /** Traz os pontos para a vista só se algum estiver fora dela. */
+  reveal(points: THREE.Vector3[]): void {
+    if (this.framing === 'maquina' || !this.rig.sees(points)) this.frameOn('maquina')
+  }
+
+  /** Tela girou ou os controles mudaram: refaz o enquadramento, se ainda vale. */
+  private reframe(): void {
+    if (this.framing) this.frameOn(this.framing, false)
+  }
+
+  /** A máquina, com uma área mínima para uma peça só não encher a tela. */
+  private machineArea(): THREE.Vector3[] {
+    const points = this.machinePoints()
+    const box = new THREE.Box3()
+    if (points.length > 0) box.setFromPoints(points)
+    else box.set(new THREE.Vector3(), new THREE.Vector3())
+    const middle = box.getCenter(new THREE.Vector3())
+    return [...points, ...rectangle(middle.x, middle.z, 9, 5.5)]
   }
 
   dispose(): void {
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
-    this.controls.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
+}
+
+function rectangle(x: number, z: number, halfX: number, halfZ: number): THREE.Vector3[] {
+  return [-1, 1].flatMap((sx) => [-1, 1].map((sz) => new THREE.Vector3(x + sx * halfX, 0, z + sz * halfZ)))
+}
+
+function tablePoints(): THREE.Vector3[] {
+  return rectangle(0, 0, TABLE_HALF, TABLE_HALF)
 }

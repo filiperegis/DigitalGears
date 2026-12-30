@@ -1,0 +1,34 @@
+# DigitalGears
+
+App de engrenagens em 3D para uma criança montar máquinas (Vite, React 19, Three.js, PWA).
+Arquitetura, cinemática e tabela de gestos: [README.md](README.md). Código, comentários e
+textos de tela em português; todo texto visível fica em `src/i18n/pt.ts`.
+
+## O aparelho que importa
+
+O uso principal é um **iPad Mini (A17 Pro) no dedo**; o computador é secundário. Isso significa:
+
+- **Densidade de tela 2.** Teste sempre com `deviceScaleFactor: 2`. O pior bug que o projeto já
+  teve (canvas com o dobro do tamanho, cena no canto da tela) era invisível em densidade 1.
+- **Área útil de cerca de 1133×690 no Safari deitado.** Falta altura, sobra largura: controles
+  ficam nas laterais e nada permanente deve cobrir a mesa.
+- **Alvos de toque de 44 px ou mais**, sem depender de hover.
+- Ferramentas agem quando o dedo **levanta**, nunca quando encosta: o primeiro dedo de uma pinça
+  pode cair em cima de uma peça.
+
+## Regras que sustentam o código
+
+- `src/model/` não importa Three.js.
+- Ângulo é função de `driverAngle`; nunca integrar rotação por peça.
+- Quem move a câmera é só o `CameraRig`. Controle novo encostado na borda da tela precisa do
+  atributo `data-borda` (ver `src/ui/useInsets.ts`), senão a mesa fica centralizada atrás dele.
+- Durante o arrasto as views são movidas, não refeitas. Se a aparência de uma peça passar a
+  depender de um dado novo, inclua-o em `signatureOf` (`PartViews.ts`).
+- Mudou o formato de `SavedBuild`? Há máquinas salvas no iPad: mantenha a leitura do antigo.
+
+## Verificar e publicar
+
+- `npm test` e `npm run build`. Dentro do OneDrive o `tsc` leva minutos; num clone fora dele,
+  segundos.
+- Em dev, `window.__dg` expõe `{ workshop, lessons, free }` para dirigir o app em testes de navegador.
+- `npm run deploy` publica `dist/` na branch `gh-pages`: https://filiperegis.github.io/DigitalGears/
