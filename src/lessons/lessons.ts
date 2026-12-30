@@ -28,6 +28,7 @@ export type Objetivo =
   | { tipo: 'velocidadeQualquer'; fator: number }
   | { tipo: 'eixoPerpendicular' }
   | { tipo: 'correia'; a: string; b: string }
+  | { tipo: 'corrente'; a: string; b: string }
   | { tipo: 'destravou'; alvo: string }
 
 export interface Lesson {
@@ -138,6 +139,21 @@ export const LESSONS: Lesson[] = [
     objetivo: { tipo: 'correia', a: 'motor', b: 'bandeira' },
   },
   {
+    id: 'corrente',
+    titulo: 'Corrente de bicicleta',
+    explicacao:
+      'A corrente encaixa dente por dente: ela não escorrega e as duas engrenagens andam sincronizadas. Leve o giro da manivela até a bandeira.',
+    dica: 'Escolha a ferramenta Corrente, toque numa engrenagem e depois na outra.',
+    montagemInicial: [
+      { tag: 'motor', spec: { kind: 'spur', teeth: 24 }, x: -6, z: 0, locked: true },
+      { tag: 'bandeira', spec: { kind: 'spur', teeth: 12 }, x: 6, z: 0, locked: true, alvo: true },
+    ],
+    manivelaEm: 'motor',
+    pecasDisponiveis: [],
+    ferramentas: ['chain'],
+    objetivo: { tipo: 'corrente', a: 'motor', b: 'bandeira' },
+  },
+  {
     id: 'travou',
     titulo: 'Travou!',
     explicacao:
@@ -152,6 +168,20 @@ export const LESSONS: Lesson[] = [
     pecasDisponiveis: ['spur-12'],
     ferramentas: ['delete'],
     objetivo: { tipo: 'destravou', alvo: 'bandeira' },
+  },
+  {
+    id: 'cremalheira',
+    titulo: 'Vai e vem',
+    explicacao:
+      'A cremalheira é uma engrenagem esticada: em vez de girar, ela anda em linha reta. Faça a manivela empurrar a bandeira.',
+    dica: 'Falta a engrenagem que encosta nas duas ao mesmo tempo. Experimente a de 16 dentes e depois aperte Brincar.',
+    montagemInicial: [
+      { tag: 'motor', spec: { kind: 'spur', teeth: 12 }, x: -2.5, z: -3.2, locked: true },
+      { tag: 'bandeira', spec: { kind: 'rack', teeth: 16 }, x: 0, z: 2.6, locked: true, alvo: true },
+    ],
+    manivelaEm: 'motor',
+    pecasDisponiveis: ['spur-8', 'spur-12', 'spur-16'],
+    objetivo: { tipo: 'gira', alvo: 'bandeira' },
   },
 ]
 

@@ -1,7 +1,23 @@
 import * as THREE from 'three'
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { BELT_LANES, BELT_RADIUS, MODULE, PULLEY_LIP, SHAFT_RADIUS } from '../config'
-import { outerRadius, pitchRadius, rootRadius } from '../model/meshing'
+import {
+  ADDENDUM,
+  BELT_LANES,
+  BELT_RADIUS,
+  CHAIN_HALF_WIDTH,
+  MODULE,
+  PULLEY_LIP,
+  RACK_BACK,
+  SHAFT_RADIUS,
+} from '../config'
+import {
+  outerRadius,
+  pitchRadius,
+  rackHalfLength,
+  rackToothedHalf,
+  rootRadius,
+  TOOTH_PITCH,
+} from '../model/meshing'
 
 /**
  * Modelos das rodas, feitos como peças injetadas de verdade: coroa dentada, alma
@@ -269,6 +285,187 @@ export function sleeveGeometry(length: number): THREE.BufferGeometry {
   return cached(`sleeve|${length.toFixed(3)}`, () => {
     const h = length / 2
     return weld([turned([[0.38, -h], [0.32, -h + 0.1], [0.32, h - 0.1], [0.38, h]])])
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Cremalheira
+// ---------------------------------------------------------------------------
+
+/** Altura da peça, um pouco maior que a da engrenagem, como na de verdade. */
+const RACK_THICKNESS = 0.62
+/** Onde a parte dentada termina e começa a ponta com o furo redondo. */
+const RACK_TIP_LENGTH = 1.75
+const RACK_ROOT = -1.25 * MODULE
+
+/**
+ * Contorno visto de cima: `x` ao longo da peça, `y` para o lado dos dentes, com a
+ * linha de passo em y = 0. O flanco é reto: é a evolvente de uma roda infinita.
+ */
+export function rackOutline(teeth: number, half = rackHalfLength(teeth)): THREE.Vector2[] {
+  const toothed = rackToothedHalf(teeth)
+  const slope = Math.tan(PRESSURE_ANGLE)
+  const tip = ADDENDUM * MODULE
+  const halfAt = (y: number) => TOOTH_PITCH / 4 - (BACKLASH * MODULE) / 2 - y * slope
+  const points = [new THREE.Vector2(-half, -RACK_BACK)]
+  // Ombro arredondado: deixa a engrenagem chegar até o último dente.
+  const shoulder = [
+    [0.75, 0],
+    [0.55, -0.03],
+    [0.35, -0.11],
+    [0.18, -0.23],
+    [0.05, RACK_ROOT],
+  ]
+  points.push(new THREE.Vector2(-half, 0))
+  for (const [x, y] of shoulder) points.push(new THREE.Vector2(-toothed - x, y))
+  for (let i = 0; i < teeth; i++) {
+    const x = (i - (teeth - 1) / 2) * TOOTH_PITCH
+    points.push(
+      new THREE.Vector2(x - halfAt(RACK_ROOT), RACK_ROOT),
+      new THREE.Vector2(x - halfAt(tip - 0.03), tip - 0.03),
+      new THREE.Vector2(x - halfAt(tip) * 0.8, tip),
+      new THREE.Vector2(x + halfAt(tip) * 0.8, tip),
+      new THREE.Vector2(x + halfAt(tip - 0.03), tip - 0.03),
+      new THREE.Vector2(x + halfAt(RACK_ROOT), RACK_ROOT),
+    )
+  }
+  for (const [x, y] of [...shoulder].reverse()) points.push(new THREE.Vector2(toothed + x, y))
+  points.push(new THREE.Vector2(half, 0), new THREE.Vector2(half, -RACK_BACK))
+  return points
+}
+
+/**
+ * Cremalheira no formato da peça de montar: dentes no meio, um furo em cruz de cada
+ * lado deles e as pontas arredondadas com furo redondo. Corre ao longo de +X, com
+ * os dentes para −Z.
+ */
+export function rackGeometry(teeth: number): THREE.BufferGeometry {
+  return cached(`rack|${teeth}`, () => {
+    const half = rackHalfLength(teeth)
+    const inner = half - RACK_TIP_LENGTH
+    const body = new THREE.Shape(rackOutline(teeth, inner))
+    for (const side of [-1, 1]) body.holes.push(crossHole(side * (rackToothedHalf(teeth) + 0.8), -0.62))
+
+    // As pontas são recortadas de lado: a curva e os furos aparecem de frente.
+    const h = RACK_THICKNESS / 2
+    const tip = new THREE.Shape()
+    tip.moveTo(0, -h)
+    tip.lineTo(RACK_TIP_LENGTH - h, -h)
+    tip.absarc(RACK_TIP_LENGTH - h, 0, h, -Math.PI / 2, Math.PI / 2, false)
+    tip.lineTo(0, h)
+    tip.closePath()
+    tip.holes.push(new THREE.Path().absarc(RACK_TIP_LENGTH - h - 0.02, 0, 0.2, 0, TAU, true))
+    const pocket = new THREE.Path()
+    pocket.moveTo(0.2, -0.19)
+    pocket.lineTo(0.2, 0.19)
+    pocket.lineTo(0.92, 0.19)
+    pocket.quadraticCurveTo(1.08, 0, 0.92, -0.19)
+    pocket.closePath()
+    tip.holes.push(pocket)
+
+    const bevel = 0.03
+    const ends = [0, Math.PI].map((turn) => {
+      const end = new THREE.ExtrudeGeometry(tip, {
+        depth: RACK_BACK - bevel * 2,
+        bevelThickness: bevel,
+        bevelSize: bevel,
+        bevelOffset: -bevel,
+        bevelSegments: 2,
+        curveSegments: 20,
+      })
+      end.translate(0, 0, -(RACK_BACK - bevel * 2) / 2)
+      // Um pouco para dentro do corpo, para a emenda não abrir uma fresta.
+      end.translate(inner - 0.04, 0, 0)
+      end.rotateY(turn)
+      end.translate(0, 0, RACK_BACK / 2)
+      return end
+    })
+    return weld([slab(body, RACK_THICKNESS, bevel), ...ends])
+  })
+}
+
+function crossHole(x: number, y: number): THREE.Path {
+  const a = 0.09
+  const b = 0.27
+  const corners: [number, number][] = [
+    [a, b], [a, a], [b, a], [b, -a], [a, -a], [a, -b],
+    [-a, -b], [-a, -a], [-b, -a], [-b, a], [-a, a], [-a, b],
+  ]
+  return new THREE.Path(corners.map(([dx, dy]) => new THREE.Vector2(x + dx, y + dy)))
+}
+
+/**
+ * Guia presa à mesa: abraça as costas da cremalheira e só a deixa deslizar. Fica
+ * centrada em x = 0, no mesmo referencial da peça.
+ */
+export function rackGuideGeometry(): THREE.BufferGeometry {
+  return cached('rackGuide', () => {
+    const block = (y: number, height: number, z1: number, z2: number) =>
+      new THREE.BoxGeometry(0.7, height, z2 - z1).translate(0, y, (z1 + z2) / 2)
+    const h = RACK_THICKNESS / 2 + 0.03
+    const wall = RACK_BACK + 0.03
+    return weld([
+      block(0, h * 2 + 0.16, wall, wall + 0.2),
+      block(h + 0.04, 0.08, wall - 0.28, wall + 0.1),
+    ])
+  })
+}
+
+/** Braço que liga a guia ao poste, nos andares altos. */
+export function rackArmGeometry(length: number): THREE.BufferGeometry {
+  return cached(`rackArm|${length.toFixed(3)}`, () => weld([new THREE.BoxGeometry(0.34, 0.12, length)]))
+}
+
+/** Moldura de seleção em volta da cremalheira. */
+export function rackHaloGeometry(teeth: number): THREE.BufferGeometry {
+  return cached(`rackHalo|${teeth}`, () => {
+    const half = rackHalfLength(teeth)
+    const frame = (grow: number, path: THREE.Path) => {
+      const [x, top, bottom] = [half + grow, ADDENDUM * MODULE + grow, -RACK_BACK - 0.2 - grow]
+      path.moveTo(-x, bottom)
+      path.lineTo(x, bottom)
+      path.lineTo(x, top)
+      path.lineTo(-x, top)
+      path.closePath()
+      return path
+    }
+    const shape = frame(0.24, new THREE.Shape()) as THREE.Shape
+    shape.holes.push(frame(0.08, new THREE.Path()))
+    return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2)
+  })
+}
+
+export function rackTouchGeometry(teeth: number): THREE.BufferGeometry {
+  return cached(`rackTouch|${teeth}`, () =>
+    new THREE.BoxGeometry(rackHalfLength(teeth) * 2, 0.7, RACK_BACK + 0.4).translate(0, 0, RACK_BACK / 2),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Corrente
+// ---------------------------------------------------------------------------
+
+/**
+ * Um elo: o pino, que cai no vão do dente, e as duas chapas até o pino seguinte, em
+ * x = passo. As chapas saem por dentro e chegam por fora das do elo vizinho.
+ */
+export function chainLinkGeometry(): THREE.BufferGeometry {
+  return cached('chainLink', () => {
+    const r = CHAIN_HALF_WIDTH
+    const plate = (from: number, to: number) => {
+      const shape = new THREE.Shape()
+      shape.absarc(from, 0, r, Math.PI / 2, Math.PI * 1.5, false)
+      shape.absarc(to, 0, r, -Math.PI / 2, Math.PI / 2, false)
+      shape.closePath()
+      return slab(shape, 0.055, 0.012)
+    }
+    const middle = TOOTH_PITCH / 2
+    const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.12, 0.12, 0.7, 14)]
+    for (const side of [-1, 1]) {
+      parts.push(plate(0, middle).translate(0, side * 0.26, 0))
+      parts.push(plate(middle, TOOTH_PITCH).translate(0, side * 0.31, 0))
+    }
+    return weld(parts)
   })
 }
 

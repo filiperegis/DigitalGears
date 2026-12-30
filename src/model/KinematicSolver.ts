@@ -130,6 +130,16 @@ export function applyDriverAngle(assembly: Assembly, driverAngle: number): void 
   for (const body of assembly.bodies.values()) {
     if (body.driven) body.angle = body.phase + body.ratio * driverAngle
   }
+  // A cremalheira gasta o "ângulo" andando: a posição também é função dele.
+  for (const part of assembly.parts.values()) {
+    if (part.kind !== 'rack' || !part.home) continue
+    const body = assembly.bodies.get(part.bodies[0])
+    if (!body?.driven) continue
+    part.position = {
+      x: part.home.x + body.axis.x * body.angle,
+      z: part.home.z + body.axis.z * body.angle,
+    }
+  }
 }
 
 /** true quando existe caminho entre dois corpos usando só os tipos dados. */

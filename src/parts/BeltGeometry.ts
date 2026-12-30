@@ -53,6 +53,12 @@ class Polyline extends THREE.Curve<THREE.Vector3> {
   }
 }
 
+/** Tubo grosso em volta do laço, só para o toque. */
+export function loopTouchGeometry(points: Vec2[], height: number, radius: number): THREE.BufferGeometry {
+  const loop = [...points, points[0]].map((p) => new THREE.Vector3(p.x, height, p.z))
+  return new THREE.TubeGeometry(new Polyline(loop), 48, radius, 4, true)
+}
+
 export function buildBelt(a: BeltEnd, b: BeltEnd, lane: number): BeltShape | null {
   const path = beltPath(a.center, a.radius, b.center, b.radius, 32)
   if (!path) return null

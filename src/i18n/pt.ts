@@ -9,7 +9,7 @@ export const t = {
     titulo: `Bem-vindo à ${APP_NAME}!`,
     subtitulo: 'Monte máquinas de engrenagens em 3D e veja elas funcionarem.',
     bullets: [
-      'Engrenagens, eixos duplos, cônicas, polias e correias',
+      'Engrenagens, eixos duplos, cremalheiras, polias, correias e correntes',
       'Uma lição nova por dia, com desafios de verdade',
       'Modo livre: mesa vazia, invente o que quiser',
     ],
@@ -39,6 +39,8 @@ export const t = {
     mover: 'Mover',
     manivela: 'Manivela',
     correia: 'Correia',
+    corrente: 'Corrente',
+    virar: 'Virar',
     apagar: 'Apagar',
     limpar: 'Limpar mesa',
     confirmarLimpar: 'Limpar tudo?',
@@ -48,7 +50,7 @@ export const t = {
     ligado: 'ligado',
     desligado: 'desligado',
     menu: 'Menu',
-    menuPrincipal: 'Lições e modos',
+    menuPrincipal: 'Tela inicial',
     pecas: 'Peças',
     esconderPecas: 'Esconder peças',
     enquadrar: 'Centralizar',
@@ -58,15 +60,32 @@ export const t = {
 
   mesa: {
     naoCabe: 'Aí não cabe: bateria em outra peça.',
+    manivelaOnde: 'A manivela vai numa engrenagem ou polia.',
   },
 
   correia: {
     segunda: 'Agora toque na outra polia.',
-    semPolia: 'Correias ligam duas polias.',
+    semRoda: 'Correias ligam duas polias.',
     repetida: 'Essas polias já estão ligadas.',
     cheia: 'Os três sulcos dessa polia já têm correia.',
     altura: 'Essas polias estão em alturas diferentes: a correia escaparia.',
-    atravessa: 'Tem alguma coisa no caminho da correia.',
+    perto: 'Essas polias estão perto demais para uma correia.',
+    atravessa: 'Tem uma peça no caminho da correia.',
+  },
+
+  corrente: {
+    segunda: 'Agora toque na outra engrenagem.',
+    semRoda: 'A corrente liga duas engrenagens.',
+    repetida: 'Essas engrenagens já têm uma corrente entre elas.',
+    cheia: 'Essa engrenagem já tem uma corrente.',
+    altura: 'Essas engrenagens estão em alturas diferentes: a corrente escaparia.',
+    perto: 'Essas engrenagens estão perto demais para uma corrente.',
+    atravessa: 'Tem uma peça no caminho da corrente.',
+  },
+
+  cremalheira: {
+    presa: 'A cremalheira está presa: tire o que está no caminho dela.',
+    semVolta: 'Não há espaço para virar a cremalheira aqui.',
   },
 
   travou: {

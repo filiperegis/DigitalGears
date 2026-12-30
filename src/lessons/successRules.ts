@@ -44,14 +44,20 @@ export function evaluate(
 
     case 'eixoPerpendicular':
       return [...assembly.bodies.values()].some(
-        (body) => Math.abs(body.ratio) > EPSILON && isPerpendicular(AXIS_UP, body.axis),
+        (body) => !body.linear && Math.abs(body.ratio) > EPSILON && isPerpendicular(AXIS_UP, body.axis),
       )
 
-    case 'correia': {
+    case 'correia':
+    case 'corrente': {
       const a = bodyOfTag(assembly, tags, objetivo.a)
       const b = bodyOfTag(assembly, tags, objetivo.b)
       if (!a || !b) return false
-      const linked = pathExists(assembly, a, b, ['belt', 'crossedBelt'])
+      const linked = pathExists(
+        assembly,
+        a,
+        b,
+        objetivo.tipo === 'corrente' ? ['chain'] : ['belt', 'crossedBelt'],
+      )
       const turning = Math.abs(assembly.bodies.get(b)?.ratio ?? 0) > EPSILON
       return linked && turning
     }
@@ -76,7 +82,8 @@ function ratioOf(assembly: Assembly, tags: Map<string, PartId>, tag: string): nu
 
 function anyBody(assembly: Assembly, predicate: (ratio: number) => boolean): boolean {
   for (const body of assembly.bodies.values()) {
-    if (Math.abs(body.ratio) > EPSILON && predicate(body.ratio)) return true
+    // O `ratio` de quem desliza é distância por volta, não velocidade de giro.
+    if (!body.linear && Math.abs(body.ratio) > EPSILON && predicate(body.ratio)) return true
   }
   return false
 }

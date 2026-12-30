@@ -1,25 +1,56 @@
 import * as THREE from 'three'
-import { DEFAULT_SPEED, GEAR_THICKNESS, SAVE_FORMAT_VERSION, TABLE_HALF } from './config'
+import {
+  DEFAULT_SPEED,
+  GEAR_THICKNESS,
+  RACK_BACK,
+  RACK_GUIDE,
+  RACK_SIZES,
+  SAVE_FORMAT_VERSION,
+  TABLE_HALF,
+} from './config'
 import {
   addBelt,
   addBevelGear,
+  addChain,
   addCompoundGear,
   addGearPulley,
   addPulley,
+  addRack,
   addSpurGear,
   attachCrank,
+  canHoldCrank,
   findCrank,
   disconnectMeshes,
   levelHeight,
   levelOfWheel,
   movePart,
+  racksOf,
   removePart,
   resetIds,
   syncMeshes,
 } from './model/assembly'
 import { applyDriverAngle, solve, type SolveResult } from './model/KinematicSolver'
-import { meshDistance, pitchRadius, wheelRim } from './model/meshing'
-import { computeSnap, countMeshes, isPlacementValid, tryBelt } from './model/placement'
+import {
+  angleDelta,
+  fromRackFrame,
+  meshDistance,
+  pitchRadius,
+  rackHalfLength,
+  toRackFrame,
+  wheelRim,
+} from './model/meshing'
+import {
+  alignRack,
+  blocksTravel,
+  computeSnap,
+  countMeshes,
+  crankRange,
+  isPlacementValid,
+  linkableWheels,
+  onTable,
+  tryLink,
+  type LinkKind,
+} from './model/placement'
 import { createAssembly, type Assembly, type PartId, type PlacedPart, type Wheel } from './model/types'
 import type { Vec2 } from './model/vec'
 import { specFootprint, type PartSpec } from './parts/partCatalog'
@@ -28,7 +59,7 @@ import { SceneManager } from './scene/SceneManager'
 import { audio } from './services/audio'
 import { t } from './i18n/pt'
 
-export type Tool = 'move' | 'crank' | 'belt' | 'delete'
+export type Tool = 'move' | 'crank' | LinkKind | 'delete'
 
 export interface WorkshopState {
   playing: boolean
@@ -36,8 +67,10 @@ export interface WorkshopState {
   jammed: boolean
   tool: Tool
   selectedPartId: PartId | null
-  /** Primeira polia tocada, enquanto se liga uma correia. */
-  beltAnchor: PartId | null
+  /** Primeira peça tocada, enquanto se liga uma correia ou corrente. */
+  linkAnchor: PartId | null
+  /** A peça selecionada pode ser virada (só a cremalheira tem lado). */
+  canTurn: boolean
   hasCrank: boolean
   partCount: number
   /** Uma peça está sendo arrastada: a interface se recolhe. */
@@ -59,6 +92,8 @@ export interface SavedPart {
   radius?: number
   color?: string
   ends?: [PartId, PartId]
+  endWheels?: [number, number]
+  angle?: number
   mountedOn?: PartId
   outAxisAngle?: number
 }
@@ -77,6 +112,16 @@ const MOTOR_RATE = 4
 const FRICTION_RATE = 1.2
 /** Velocidade máxima que um empurrão no punho consegue dar (rad/s). */
 const MAX_PUSH = 9
+
+/** Curso menor que isto (rad): a cremalheira está presa, não adianta ir e voltar. */
+const MIN_TRAVEL = 0.08
+
+/** Lugar de uma peça na mesa. `angle` só existe na cremalheira. */
+export interface Pose {
+  position: Vec2
+  level: number
+  angle?: number
+}
 
 type Listener = (state: WorkshopState) => void
 
@@ -99,7 +144,8 @@ export class Workshop {
     jammed: false,
     tool: 'move',
     selectedPartId: null,
-    beltAnchor: null,
+    linkAnchor: null,
+    canTurn: false,
     hasCrank: false,
     partCount: 0,
     dragging: false,
@@ -115,6 +161,12 @@ export class Workshop {
   private spin = 0
   private spinRate = MOTOR_RATE
   private crankHeld = false
+  /** Para que lado o motor empurra: inverte no fim do curso de uma cremalheira. */
+  private direction: 1 | -1 = 1
+  /** Curso da manivela, calculado só quando alguém vai girá-la. */
+  private range: ReturnType<typeof crankRange> | undefined
+  private stuckAnnounced = false
+  private anchorWheel: number | undefined
   /** Chamado sempre que a montagem muda — as lições usam para testar o objetivo. */
   onAssemblyChanged: (() => void) | null = null
 
@@ -148,13 +200,26 @@ export class Workshop {
   }
 
   setTool(tool: Tool): void {
-    this.patch({ tool, beltAnchor: null, selectedPartId: null })
+    this.patch({ tool, linkAnchor: null, selectedPartId: null, canTurn: false })
     this.refreshHighlights()
+  }
+
+  /** A ferramenta atual serve para esta peça? */
+  toolFits(partId: PartId): boolean {
+    const { tool } = this.state
+    const part = this.assembly.parts.get(partId)
+    if (!part) return false
+    if (tool === 'crank') return canHoldCrank(part)
+    if (tool === 'belt' || tool === 'chain') return linkableWheels(part, tool).length > 0
+    return true
   }
 
   setPlaying(playing: boolean): void {
     this.patch({ playing })
     this.spinRate = MOTOR_RATE
+    this.stuckAnnounced = false
+    // O curso inteiro da cremalheira na tela, antes de ela sair andando.
+    if (playing && this.travel()) this.scene.reveal(this.pointsOf(racksOf(this.assembly)))
   }
 
   setSpeed(speed: number): void {
@@ -162,7 +227,8 @@ export class Workshop {
   }
 
   select(partId: PartId | null): void {
-    this.patch({ selectedPartId: partId })
+    const part = partId ? this.assembly.parts.get(partId) : undefined
+    this.patch({ selectedPartId: partId, canTurn: part?.kind === 'rack' && !part.locked })
     this.refreshHighlights()
   }
 
@@ -174,14 +240,42 @@ export class Workshop {
       // Uma máquina travada não anda: é exatamente o que aconteceria de verdade.
       this.spin = 0
     } else if (!this.crankHeld) {
-      const wanted = playing ? speed : 0
+      const wanted = playing ? speed * this.direction : 0
       this.spin += (wanted - this.spin) * (1 - Math.exp(-this.spinRate * dt))
       if (wanted === 0 && Math.abs(this.spin) < 0.02) this.spin = 0
       if (this.spin !== 0) {
-        applyDriverAngle(this.assembly, this.assembly.driverAngle + this.spin * dt)
+        const next = this.assembly.driverAngle + this.spin * dt
+        const allowed = this.withinTravel(next)
+        applyDriverAngle(this.assembly, allowed)
+        if (allowed !== next) this.hitEndOfTravel()
       }
     }
     this.views.updateAngles(this.assembly)
+  }
+
+  private travel(): ReturnType<typeof crankRange> {
+    if (this.range === undefined) this.range = crankRange(this.assembly)
+    return this.range
+  }
+
+  private withinTravel(driverAngle: number): number {
+    const range = this.travel()
+    return range ? THREE.MathUtils.clamp(driverAngle, range.min, range.max) : driverAngle
+  }
+
+  /** A cremalheira chegou ao fim: a manivela para, e o motor volta para o outro lado. */
+  private hitEndOfTravel(): void {
+    const towards = Math.sign(this.spin) as 1 | -1
+    this.spin = 0
+    if (!this.state.playing) return
+    const range = this.travel()!
+    if (range.max - range.min < MIN_TRAVEL) {
+      if (!this.stuckAnnounced) this.toast(t.cremalheira.presa)
+      this.stuckAnnounced = true
+      return
+    }
+    this.direction = towards === 1 ? -1 : 1
+    audio.click(240)
   }
 
   /**
@@ -194,6 +288,7 @@ export class Workshop {
     if (movingPartId && !touching) disconnectMeshes(this.assembly, movingPartId)
     const result = solve(this.assembly)
     applyDriverAngle(this.assembly, this.assembly.driverAngle)
+    this.range = undefined
     this.jammedParts = new Set(
       [...this.assembly.parts.values()]
         .filter((p) => p.bodies.some((b) => result.jammedBodies.includes(b)))
@@ -208,6 +303,8 @@ export class Workshop {
   /** Recalcula a cinemática e sincroniza a cena. Chamar após mudar a montagem. */
   resolve(): void {
     const { jammed } = this.updateMotion()
+    if (!this.travel()) this.direction = 1
+    this.stuckAnnounced = false
     this.patch({
       hasCrank: findCrank(this.assembly) !== undefined,
       partCount: this.assembly.parts.size,
@@ -222,7 +319,7 @@ export class Workshop {
   private refreshHighlights(): void {
     this.views.clearHighlights()
     for (const partId of this.jammedParts) this.views.setHighlight(partId, 'jam')
-    if (this.state.beltAnchor) this.views.setHighlight(this.state.beltAnchor, 'target')
+    if (this.state.linkAnchor) this.views.setHighlight(this.state.linkAnchor, 'target')
     if (this.state.selectedPartId) this.views.setHighlight(this.state.selectedPartId, 'selected')
   }
 
@@ -230,11 +327,17 @@ export class Workshop {
 
   /** Cria a peça num lugar livre da mesa e a deixa selecionada. */
   spawn(spec: PartSpec, at?: Vec2): PlacedPart | null {
-    if (spec.kind === 'belt' || spec.kind === 'crank') return null
-
-    const wheels = previewWheels(spec, 0)
-    const position =
-      at ?? this.findSpotBesideGear(wheels) ?? this.findFreeSpot(wheels, specFootprint(spec))
+    let wheels = previewWheels(spec, 0)
+    let position = at ?? null
+    if (!position && spec.kind === 'rack') {
+      const spot = this.findSpotForRack(wheels[0])
+      if (spot) {
+        position = spot.position
+        wheels = [{ ...wheels[0], angle: spot.angle }]
+        spec = { ...spec, angle: spot.angle }
+      }
+    }
+    position ??= this.findSpotBesideGear(wheels) ?? this.findFreeSpot(wheels, specFootprint(spec))
     if (!position) {
       this.toast('A mesa está cheia!')
       return null
@@ -270,8 +373,8 @@ export class Workshop {
           return addPulley(this.assembly, position, spec.radius, level)
         case 'gearPulley':
           return addGearPulley(this.assembly, position, spec.teeth, spec.pulleyRadius, level)
-        default:
-          throw new Error(`peça sem construtor: ${spec.kind}`)
+        case 'rack':
+          return addRack(this.assembly, position, spec.teeth, spec.angle, level)
       }
     })()
 
@@ -292,9 +395,7 @@ export class Workshop {
     if (!own) return null
 
     // Da peça mais nova para a mais antiga: o trem cresce na ponta.
-    const alvos = [...this.assembly.parts.values()]
-      .filter((p) => p.kind !== 'belt' && p.kind !== 'crank')
-      .reverse()
+    const alvos = [...this.assembly.parts.values()].reverse()
 
     for (const alvo of alvos) {
       for (const roda of alvo.wheels) {
@@ -307,13 +408,35 @@ export class Workshop {
             x: alvo.position.x + Math.cos(angulo) * distancia,
             z: alvo.position.z - Math.sin(angulo) * distancia,
           }
-          const margem = Math.max(...wheels.map(wheelRim)) + 0.05
-          if (Math.abs(candidato.x) > TABLE_HALF - margem) continue
-          if (Math.abs(candidato.z) > TABLE_HALF - margem) continue
+          if (!onTable(wheels, candidato)) continue
           if (!isPlacementValid(this.assembly, null, wheels, candidato, 0)) continue
+          if (blocksTravel(this.assembly, this.travel(), wheels, candidato, 0)) continue
           // Encostar em duas de uma vez podia fechar um círculo e nascer travada.
           if (countMeshes(this.assembly, null, wheels, candidato, 0) !== 1) continue
           if (!this.isCovered(candidato, own.height)) return candidato
+        }
+      }
+    }
+    return null
+  }
+
+  /**
+   * Cremalheira nova nasce já engrenada, com o pinhão no meio dela: é onde sobra
+   * curso para os dois lados.
+   */
+  private findSpotForRack(rack: Wheel): { position: Vec2; angle: number } | null {
+    const gears = [...this.assembly.parts.values()].reverse().flatMap((part) =>
+      part.wheels.filter((w) => w.kind === 'gear' && Math.abs(w.height - rack.height) < 1e-6).map((wheel) => ({ part, wheel })),
+    )
+    for (const { part, wheel } of gears) {
+      // Na frente da engrenagem primeiro, com os dentes virados para o fundo.
+      for (const angle of [0, Math.PI, Math.PI / 2, -Math.PI / 2]) {
+        const wheels = [{ ...rack, angle }]
+        const beside = fromRackFrame(part.position, angle, 0, -wheel.radius)
+        for (const position of alignRack(this.assembly, null, wheels[0], beside, 0)) {
+          if (!onTable(wheels, position)) continue
+          if (!isPlacementValid(this.assembly, null, wheels, position, 0)) continue
+          if (countMeshes(this.assembly, null, wheels, position, 0) === 1) return { position, angle }
         }
       }
     }
@@ -340,7 +463,8 @@ export class Workshop {
    * barato (algumas centenas de testes) e sempre acha uma vaga se ela existir.
    */
   private findFreeSpot(wheels: Wheel[], footprint: number): Vec2 | null {
-    const limit = Math.max(TABLE_HALF - footprint - 0.4, 0)
+    // A cremalheira é comprida para um lado só: quem confere a borda é `onTable`.
+    const limit = Math.max(TABLE_HALF - Math.min(footprint, 6) - 0.4, 0)
     const step = 0.7
 
     const candidates: Vec2[] = []
@@ -351,7 +475,9 @@ export class Workshop {
     candidates.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))
 
     for (const candidate of candidates) {
+      if (!onTable(wheels, candidate)) continue
       if (!isPlacementValid(this.assembly, null, wheels, candidate, 0)) continue
+      if (blocksTravel(this.assembly, this.travel(), wheels, candidate, 0)) continue
       if (!this.isCovered(candidate, wheels[0].height)) return candidate
     }
     return null
@@ -363,21 +489,21 @@ export class Workshop {
       return
     }
     removePart(this.assembly, partId)
-    this.patch({ selectedPartId: null, beltAnchor: null })
+    this.patch({ selectedPartId: null, canTurn: false, linkAnchor: null })
     this.resolve()
   }
 
   clear(): void {
     for (const partId of [...this.assembly.parts.keys()]) removePart(this.assembly, partId)
     this.assembly.driverAngle = 0
-    this.patch({ selectedPartId: null, beltAnchor: null, playing: false, tool: 'move' })
+    this.patch({ selectedPartId: null, canTurn: false, linkAnchor: null, playing: false, tool: 'move' })
     this.resolve()
   }
 
   mountCrank(partId: PartId): boolean {
     const part = this.assembly.parts.get(partId)
-    if (!part || part.kind === 'belt' || part.kind === 'crank') {
-      this.toast('A manivela vai numa engrenagem ou polia.')
+    if (!part || !canHoldCrank(part)) {
+      this.toast(t.mesa.manivelaOnde)
       return false
     }
     attachCrank(this.assembly, partId)
@@ -386,33 +512,70 @@ export class Workshop {
     return true
   }
 
-  /** Toque numa polia enquanto a ferramenta de correia está ativa. */
-  tapForBelt(partId: PartId): void {
+  /** Toque numa peça com a ferramenta de correia ou de corrente. `wheel` = roda tocada. */
+  tapForLink(kind: LinkKind, partId: PartId, wheel?: number): void {
+    const texts = kind === 'belt' ? t.correia : t.corrente
     const part = this.assembly.parts.get(partId)
-    if (!part || !part.wheels.some((w) => w.kind === 'pulley')) {
-      this.toast(t.correia.semPolia)
+    if (!part || linkableWheels(part, kind).length === 0) {
+      this.toast(texts.semRoda)
       return
     }
-    const anchor = this.state.beltAnchor
+    const anchor = this.state.linkAnchor
     if (!anchor) {
-      this.patch({ beltAnchor: partId })
+      this.anchorWheel = wheel
+      this.patch({ linkAnchor: partId })
       this.refreshHighlights()
-      this.toast(t.correia.segunda)
+      this.toast(texts.segunda)
       return
     }
-    this.patch({ beltAnchor: null })
+    this.patch({ linkAnchor: null, message: null })
     if (anchor === partId) {
       this.refreshHighlights()
       return
     }
-    const belt = tryBelt(this.assembly, anchor, partId)
-    if (typeof belt === 'string') {
+    const link = tryLink(this.assembly, kind, anchor, partId, [this.anchorWheel, wheel])
+    if (typeof link === 'string') {
       this.refreshHighlights()
-      this.toast(t.correia[belt])
+      this.toast(texts[link])
       return
     }
     audio.click(480)
     this.resolve()
+  }
+
+  /**
+   * Vira a cremalheira 45°. Engrenada, ela dá a volta em torno do pinhão e continua
+   * engrenada; solta, gira no próprio meio. Pula as posições em que não cabe.
+   */
+  turnRack(partId: PartId): void {
+    const part = this.assembly.parts.get(partId)
+    if (part?.kind !== 'rack' || part.locked) return
+    const [wheel] = part.wheels
+    const level = levelOfWheel(wheel)
+    const pinion = [...this.assembly.connections.values()].find((c) => c.kind === 'rack' && c.b === wheel.bodyId)
+    const pivot = this.assembly.parts.get(pinion?.mesh?.aPart ?? '')?.position
+    const from = wheel.angle ?? 0
+
+    for (let i = 1; i < 8; i++) {
+      const angle = angleDelta(0, from + (i * Math.PI) / 4)
+      const wheels = [{ ...wheel, angle }]
+      let spots = [part.position]
+      if (pivot) {
+        const { u, v } = toRackFrame(part.position, from, pivot)
+        spots = alignRack(this.assembly, null, wheels[0], fromRackFrame(pivot, angle, -u, -v), level)
+      }
+      const spot = spots.find(
+        (p) => onTable(wheels, p) && isPlacementValid(this.assembly, partId, wheels, p, level),
+      )
+      if (!spot) continue
+      movePart(this.assembly, partId, spot, level, angle)
+      this.updateMotion(partId)
+      this.resolve()
+      this.select(partId)
+      audio.click(560)
+      return
+    }
+    this.toast(t.cremalheira.semVolta)
   }
 
   crank(): PlacedPart | undefined {
@@ -423,6 +586,10 @@ export class Workshop {
   private pointsOf(parts: Iterable<PlacedPart>): THREE.Vector3[] {
     const points: THREE.Vector3[] = []
     for (const part of parts) {
+      if (part.kind === 'rack') {
+        points.push(...this.rackPoints(part))
+        continue
+      }
       for (const wheel of part.wheels) {
         const radius = wheelRim(wheel)
         for (let i = 0; i < 8; i++) {
@@ -437,6 +604,25 @@ export class Workshop {
     return points
   }
 
+  /** Os cantos da cremalheira nas duas pontas do curso, para ela não sair da tela. */
+  private rackPoints(part: PlacedPart): THREE.Vector3[] {
+    const [wheel] = part.wheels
+    const ratio = this.assembly.bodies.get(wheel.bodyId)?.ratio ?? 0
+    const range = this.travel()
+    const slides = range
+      ? [range.min, range.max].map((angle) => ratio * (angle - this.assembly.driverAngle))
+      : [0]
+    const half = rackHalfLength(wheel.teeth)
+    return slides.flatMap((slide) =>
+      [slide - half, slide + half].flatMap((u) =>
+        [-RACK_BACK - RACK_GUIDE, 0].map((v) => {
+          const p = fromRackFrame(part.position, wheel.angle ?? 0, u, v)
+          return new THREE.Vector3(p.x, wheel.height, p.z)
+        }),
+      ),
+    )
+  }
+
   // -- arrasto -----------------------------------------------------------------
 
   beginDrag(partId: PartId): void {
@@ -445,8 +631,8 @@ export class Workshop {
   }
 
   /** Desiste do arrasto e devolve a peça para onde ela estava. */
-  cancelDrag(partId: PartId, origin: { position: Vec2; level: number }): void {
-    movePart(this.assembly, partId, origin.position, origin.level)
+  cancelDrag(partId: PartId, origin: Pose): void {
+    movePart(this.assembly, partId, origin.position, origin.level, origin.angle)
     this.patch({ dragging: false })
     this.resolve()
   }
@@ -454,10 +640,10 @@ export class Workshop {
   /** Move a peça durante o arrasto, com encaixe e aviso de posição inválida. */
   dragTo(partId: PartId, desired: Vec2): void {
     const part = this.assembly.parts.get(partId)
-    if (!part || part.kind === 'belt' || part.kind === 'crank' || part.locked) return
+    if (!part || part.wheels.length === 0 || part.locked) return
 
     const snap = computeSnap(this.assembly, partId, part.wheels, clampToTable(desired, part))
-    movePart(this.assembly, partId, snap.position, snap.level)
+    movePart(this.assembly, partId, snap.position, snap.level, snap.angle)
     const { jammed } = this.updateMotion(partId, snap.valid)
     this.views.clearHighlights()
     if (jammed) for (const id of this.jammedParts) this.views.setHighlight(id, 'jam')
@@ -465,32 +651,36 @@ export class Workshop {
   }
 
   /** Fim do arrasto: aceita a posição ou desfaz se estiver inválida. */
-  dropAt(partId: PartId, desired: Vec2, fallback: { position: Vec2; level: number }): void {
+  dropAt(partId: PartId, desired: Vec2, fallback: Pose): void {
     this.patch({ dragging: false })
     const part = this.assembly.parts.get(partId)
     if (!part || part.locked) return
 
     const snap = computeSnap(this.assembly, partId, part.wheels, clampToTable(desired, part))
     if (snap.valid) {
-      movePart(this.assembly, partId, snap.position, snap.level)
+      movePart(this.assembly, partId, snap.position, snap.level, snap.angle)
       if (snap.snapped) audio.click()
       // Acomoda pela última vez com ela na mão, para as vizinhas não se mexerem.
       this.updateMotion(partId)
     } else {
-      movePart(this.assembly, partId, fallback.position, fallback.level)
+      movePart(this.assembly, partId, fallback.position, fallback.level, fallback.angle)
       this.toast(t.mesa.naoCabe)
     }
     this.resolve()
     this.select(partId)
   }
 
-  /** Ângulo atual da manivela — o arrasto circular escreve aqui. */
-  setDriverAngle(angle: number): void {
+  /**
+   * Ângulo atual da manivela — o arrasto circular escreve aqui. Devolve até onde
+   * ela foi de verdade: no fim do curso de uma cremalheira, ela não passa.
+   */
+  setDriverAngle(angle: number): number {
     this.crankHeld = true
     this.spin = 0
-    if (this.state.jammed) return
-    applyDriverAngle(this.assembly, angle)
+    if (this.state.jammed) return angle
+    applyDriverAngle(this.assembly, this.withinTravel(angle))
     this.views.updateAngles(this.assembly)
+    return this.assembly.driverAngle
   }
 
   /** Soltou o punho: a máquina segue no embalo até o atrito parar. */
@@ -498,6 +688,10 @@ export class Workshop {
     this.crankHeld = false
     this.spin = THREE.MathUtils.clamp(velocity, -MAX_PUSH, MAX_PUSH)
     this.spinRate = FRICTION_RATE
+  }
+
+  poseOf(part: PlacedPart): Pose {
+    return { position: { ...part.position }, level: this.levelOf(part), angle: part.wheels[0].angle }
   }
 
   levelOf(part: PlacedPart): number {
@@ -533,7 +727,12 @@ export class Workshop {
         saved.teeth = part.wheels[0].teeth
         saved.radius = part.wheels[1].radius
       }
-      if (part.kind === 'belt') saved.ends = part.ends
+      if (part.kind === 'rack') {
+        saved.teeth = part.wheels[0].teeth
+        saved.angle = part.wheels[0].angle
+      }
+      if (part.kind === 'belt' || part.kind === 'chain') saved.ends = part.ends
+      if (part.kind === 'chain') saved.endWheels = part.endWheels
       if (part.kind === 'crank') saved.mountedOn = part.mountedOn
       parts.push(saved)
     }
@@ -564,14 +763,16 @@ export class Workshop {
     }
 
     for (const saved of build.parts) {
-      if (saved.kind !== 'belt' || !saved.ends) continue
+      if ((saved.kind !== 'belt' && saved.kind !== 'chain') || !saved.ends) continue
       const a = remap.get(saved.ends[0])
       const b = remap.get(saved.ends[1])
       if (!a || !b) continue
       // Máquinas antigas podem ter correias que hoje seriam recusadas: ficam como
       // foram montadas, em vez de a criança perder a peça.
-      const belt = tryBelt(this.assembly, a, b)
-      if (belt === 'altura' || belt === 'atravessa' || belt === 'cheia') addBelt(this.assembly, a, b)
+      const link = tryLink(this.assembly, saved.kind, a, b, saved.endWheels)
+      if (typeof link !== 'string') continue
+      if (saved.kind === 'chain') addChain(this.assembly, a, b, saved.endWheels)
+      else addBelt(this.assembly, a, b)
     }
 
     for (const saved of build.parts) {
@@ -580,7 +781,8 @@ export class Workshop {
       if (target) attachCrank(this.assembly, target)
     }
 
-    this.patch({ selectedPartId: null, beltAnchor: null, playing: false, tool: 'move' })
+    this.direction = 1
+    this.patch({ selectedPartId: null, canTurn: false, linkAnchor: null, playing: false, tool: 'move' })
     this.resolve()
     this.scene.frameOn('maquina')
   }
@@ -608,6 +810,8 @@ function specOf(saved: SavedPart): PartSpec | null {
         teeth: saved.teeth ?? 12,
         pulleyRadius: saved.radius ?? pitchRadius(8),
       }
+    case 'rack':
+      return { kind: 'rack', teeth: saved.teeth ?? RACK_SIZES[0].teeth, angle: saved.angle }
     default:
       return null
   }
@@ -642,16 +846,22 @@ export function previewWheels(spec: PartSpec, level: number): Wheel[] {
         w('gear', spec.teeth, pitchRadius(spec.teeth), level),
         w('pulley', 0, spec.pulleyRadius, level + 1),
       ]
-    default:
-      return []
+    case 'rack':
+      return [{ ...w('rack', spec.teeth, 0, level), angle: spec.angle ?? 0 }]
   }
 }
 
 function clampToTable(position: Vec2, part: PlacedPart): Vec2 {
-  const margin = Math.max(...part.wheels.map(wheelRim), 0.5)
-  const limit = TABLE_HALF - margin
-  return {
-    x: THREE.MathUtils.clamp(position.x, -limit, limit),
-    z: THREE.MathUtils.clamp(position.z, -limit, limit),
+  const [wheel] = part.wheels
+  const long = part.kind === 'rack' ? rackHalfLength(wheel.teeth) : 0
+  const margin = long ? RACK_BACK + RACK_GUIDE : Math.max(...part.wheels.map(wheelRim), 0.5)
+  const fit = (value: number, along: number) => {
+    const limit = Math.max(TABLE_HALF - Math.abs(along) * long - Math.sqrt(1 - along * along) * margin, 0)
+    return THREE.MathUtils.clamp(value, -limit, limit)
   }
+  // Roda: a mesma margem dos dois lados. Cremalheira: comprida num sentido só.
+  const angle = wheel.angle ?? 0
+  return long
+    ? { x: fit(position.x, Math.cos(angle)), z: fit(position.z, Math.sin(angle)) }
+    : { x: fit(position.x, 0), z: fit(position.z, 0) }
 }

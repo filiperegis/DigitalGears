@@ -27,9 +27,14 @@ export interface Body {
   phase: number
   /** true quando o corpo é alcançado a partir da manivela. */
   driven: boolean
+  /**
+   * Corpo que desliza em vez de girar (cremalheira). `axis` passa a ser a direção
+   * do deslize e `angle` a distância andada; todas as fórmulas continuam valendo.
+   */
+  linear?: boolean
 }
 
-export type ConnectionKind = 'mesh' | 'compound' | 'belt' | 'crossedBelt' | 'bevel'
+export type ConnectionKind = 'mesh' | 'rack' | 'compound' | 'belt' | 'chain' | 'crossedBelt' | 'bevel'
 
 /**
  * Aresta de transmissão. `f` é o fator no sentido a→b: omega_b = omega_a * f.
@@ -37,7 +42,9 @@ export type ConnectionKind = 'mesh' | 'compound' | 'belt' | 'crossedBelt' | 'bev
  *
  *   mesh        f = −(N_a / N_b)      inverte o sentido
  *   compound    f = +1                mesmo eixo, rígido
+ *   rack        f = +r_a              giro vira deslize (a = pinhão, b = cremalheira)
  *   belt        f = +(r_a / r_b)      mantém o sentido
+ *   chain       f = +(N_a / N_b)      mantém o sentido, dente a dente
  *   crossedBelt f = −(r_a / r_b)      inverte (fora da paleta na v1)
  *   bevel       f = ±(N_a / N_b)      muda o eixo em 90°
  */
@@ -48,7 +55,7 @@ export interface Connection {
   kind: ConnectionKind
   f: number
   /**
-   * Só em 'mesh': QUAIS rodas se tocam. Um corpo de compound tem duas rodas de
+   * Só onde há dentes (mesh, rack, chain): QUAIS rodas se tocam. Um corpo de compound tem duas rodas de
    * dentes diferentes, então o número de dentes do corpo não basta — a fase
    * precisa saber exatamente qual par está engrenado.
    */
@@ -60,9 +67,18 @@ export interface Connection {
   }
 }
 
-export type PartKind = 'spur' | 'compound' | 'bevel' | 'pulley' | 'gearPulley' | 'belt' | 'crank'
+export type PartKind =
+  | 'spur'
+  | 'compound'
+  | 'bevel'
+  | 'pulley'
+  | 'gearPulley'
+  | 'rack'
+  | 'belt'
+  | 'chain'
+  | 'crank'
 
-export type WheelKind = 'gear' | 'pulley' | 'bevelOut'
+export type WheelKind = 'gear' | 'pulley' | 'bevelOut' | 'rack'
 
 /**
  * Uma roda concreta presa a um corpo. É a unidade que o encaixe procura:
@@ -78,13 +94,21 @@ export interface Wheel {
   radius: number
   /** Altura do centro da roda acima da mesa. */
   height: number
+  /**
+   * Só na 'rack': para onde ela desliza, no plano da mesa. Os dentes olham para
+   * `angle + 90°`.
+   */
+  angle?: number
 }
 
 /** Uma peça posicionada na mesa. */
 export interface PlacedPart {
   id: PartId
   kind: PartKind
-  /** Posição do eixo principal na mesa. Correias não usam. */
+  /**
+   * Posição do eixo principal na mesa. Correias não usam. Na cremalheira é o meio
+   * da linha de passo, e muda enquanto ela desliza.
+   */
   position: Vec2
   /** Corpos criados por esta peça (compound = 1, bevel = 2). */
   bodies: BodyId[]
@@ -92,10 +116,16 @@ export interface PlacedPart {
   wheels: Wheel[]
   color: string
 
-  /** 'belt': as duas peças de polia ligadas. */
+  /** 'belt' e 'chain': as duas peças ligadas. */
   ends?: [PartId, PartId]
+  /** 'chain': qual roda de cada peça ela abraça (índice em `wheels`). */
+  endWheels?: [number, number]
   /** 'belt': sulco que ela ocupa nas polias (índice em BELT_LANES). */
   lane?: number
+  /** 'rack': posição com deslize zero. `position = home + eixo × angle`. */
+  home?: Vec2
+  /** 'rack': meio das guias, que ficam presas à mesa. Ausente até ela ser assentada. */
+  rail?: Vec2
   /** 'crank': peça em cujo corpo a manivela está montada. */
   mountedOn?: PartId
   /** 'bevel': direção do eixo de saída, no plano da mesa. */

@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { GEAR_SIZES, MODULE } from '../../config'
-import { meshDistance, meshPhaseAngle, outerRadius } from '../../model/meshing'
-import { gearGeometry, gearOutline, pulleyGeometry } from '../GearGeometry'
+import { GEAR_SIZES, MODULE, RACK_SIZES } from '../../config'
+import {
+  meshDistance,
+  meshPhaseAngle,
+  outerRadius,
+  pitchRadius,
+  rackPhaseOffset,
+  rackReach,
+} from '../../model/meshing'
+import {
+  chainLinkGeometry,
+  gearGeometry,
+  gearOutline,
+  pulleyGeometry,
+  rackGeometry,
+  rackGuideGeometry,
+  rackOutline,
+} from '../GearGeometry'
 
 interface Point {
   x: number
@@ -49,6 +64,33 @@ describe('dentes', () => {
     expect(worst / MODULE).toBeLessThan(0.02)
   })
 
+  const racks = RACK_SIZES.flatMap((rack) => GEAR_SIZES.map((gear) => [rack.teeth, gear] as const))
+
+  it.each(racks)('cremalheira de %i × %i: o curso inteiro sem invadir dente nem ombro', (rack, gear) => {
+    const reach = rackReach(rack, gear)
+    const bar = rackOutline(rack)
+    let worst = 0
+    for (let step = 0; step <= 60; step++) {
+      const center = { x: -reach + (2 * reach * step) / 60, y: pitchRadius(gear) }
+      const error = rackPhaseOffset(gear, 0, { x: center.x, z: -center.y }, rack, 0, { x: 0, z: 0 })
+      const wheel = place(gearOutline(gear, 10), -error / gear, center.x).map((p) => ({ x: p.x, y: p.y + center.y }))
+      const near = (p: Point) => Math.abs(p.x - center.x) < 3 && p.y > -0.5 && p.y < 0.5
+      for (const p of wheel.filter(near)) worst = Math.max(worst, depth(p, bar))
+      for (const p of bar.filter(near)) worst = Math.max(worst, depth(p, wheel))
+    }
+    expect(worst / MODULE).toBeLessThan(0.02)
+  })
+
+  it.each([...GEAR_SIZES])('o pino da corrente cabe no vão da engrenagem de %i', (teeth) => {
+    const gap = { x: pitchRadius(teeth) * Math.cos(Math.PI / teeth), y: pitchRadius(teeth) * Math.sin(Math.PI / teeth) }
+    const pin = Array.from({ length: 24 }, (_, i) => ({
+      x: gap.x + 0.12 * Math.cos((i / 12) * Math.PI),
+      y: gap.y + 0.12 * Math.sin((i / 12) * Math.PI),
+    }))
+    const outline = gearOutline(teeth, 10)
+    expect(Math.max(...pin.map((p) => depth(p, outline)))).toBe(0)
+  })
+
   it('o contorno chega até o raio externo que a colisão usa', () => {
     for (const teeth of GEAR_SIZES) {
       const reach = Math.max(...gearOutline(teeth).map((p) => p.length()))
@@ -58,9 +100,15 @@ describe('dentes', () => {
 })
 
 it('as malhas saem inteiras, sem coordenada inválida', () => {
-  for (const geometry of [...GEAR_SIZES.map((n) => gearGeometry(n)), pulleyGeometry(1.2), pulleyGeometry(3)]) {
+  for (const geometry of [...GEAR_SIZES.map((n) => gearGeometry(n)), pulleyGeometry(1.2), pulleyGeometry(3), rackGeometry(8), rackGeometry(16)]) {
     const { position, normal } = geometry.attributes
     expect(position.count).toBeGreaterThan(100)
     expect([...position.array, ...normal.array].every(Number.isFinite)).toBe(true)
+  }
+})
+
+it('guia e elo são malhas válidas', () => {
+  for (const geometry of [rackGuideGeometry(), chainLinkGeometry()]) {
+    expect([...geometry.attributes.position.array].every(Number.isFinite)).toBe(true)
   }
 })

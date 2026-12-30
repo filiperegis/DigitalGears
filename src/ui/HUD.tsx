@@ -1,13 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MAX_SPEED, MIN_SPEED } from '../config'
 import { t } from '../i18n/pt'
 import type { Tool, WorkshopState } from '../Workshop'
 import { ConfirmButton } from './ConfirmButton'
 
-const TOOLS: Record<Tool, { icon: string; label: string }> = {
+/** Laço em volta de duas rodas: liso é correia, tracejado são os elos da corrente. */
+function LoopIcon({ links = false }: { links?: boolean }) {
+  return (
+    <svg width="30" height="20" viewBox="0 0 30 20" aria-hidden>
+      <path
+        d="M8 3 L23.5 5.6 A4.5 4.5 0 0 1 23.5 14.4 L8 17 A7 7 0 0 1 8 3Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={links ? 3.4 : 2.2}
+        strokeDasharray={links ? '2.7 1.6' : undefined}
+      />
+      <circle cx="8.4" cy="10" r="2.6" fill="currentColor" />
+      <circle cx="22.8" cy="10" r="1.7" fill="currentColor" />
+    </svg>
+  )
+}
+
+const TOOLS: Record<Tool, { icon: ReactNode; label: string }> = {
   move: { icon: '✋', label: t.hud.mover },
   crank: { icon: '🎡', label: t.hud.manivela },
-  belt: { icon: '🔗', label: t.hud.correia },
+  belt: { icon: <LoopIcon />, label: t.hud.correia },
+  chain: { icon: <LoopIcon links />, label: t.hud.corrente },
   delete: { icon: '🗑️', label: t.hud.apagar },
 }
 
@@ -61,7 +79,7 @@ export function MainMenu({
       {open && (
         <div className="menu-lista">
           <button className="menu-item" onClick={run(actions.onMenu)}>
-            <span className="icone">📚</span> {t.hud.menuPrincipal}
+            <span className="icone">🏠</span> {t.hud.menuPrincipal}
           </button>
           {actions.onSave && (
             <button className="menu-item" onClick={run(actions.onSave)} disabled={empty}>
@@ -122,6 +140,25 @@ export function ToolBar({
         )
       })}
     </div>
+  )
+}
+
+/** Só aparece com uma cremalheira selecionada: é a única peça que tem lado. */
+export function TurnButton({ onTurn }: { onTurn: () => void }) {
+  return (
+    <button className="virar" onClick={onTurn}>
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden>
+        <path
+          d="M19 12a7 7 0 1 1-2.6-5.4M17 2.8v4.4h-4.4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      {t.hud.virar}
+    </button>
   )
 }
 

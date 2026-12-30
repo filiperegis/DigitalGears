@@ -9,7 +9,7 @@ import { entitlement } from '../services/EntitlementService'
 import { Storage } from '../services/Storage'
 import { Workshop, type SavedBuild, type Tool, type WorkshopState } from '../Workshop'
 import { BuildsDialog } from './BuildsDialog'
-import { FrameButton, MainMenu, PlayBar, ToolBar } from './HUD'
+import { FrameButton, MainMenu, PlayBar, ToolBar, TurnButton } from './HUD'
 import { LessonPanel } from './LessonPanel'
 import { MenuScreen } from './MenuScreen'
 import { Palette } from './Palette'
@@ -21,7 +21,7 @@ import { useInsets } from './useInsets'
 type Screen = 'menu' | 'play'
 type Mode = 'free' | 'lesson'
 
-const FREE_TOOLS: Tool[] = ['crank', 'belt', 'delete']
+const FREE_TOOLS: Tool[] = ['crank', 'belt', 'chain', 'delete']
 
 export function App() {
   const container = useRef<HTMLDivElement>(null)
@@ -211,6 +211,9 @@ export function App() {
           </div>
 
           <div className="base" data-borda="base">
+            {state.canTurn && state.selectedPartId && (
+              <TurnButton onTurn={() => workshop.turnRack(state.selectedPartId!)} />
+            )}
             <PlayBar
               state={state}
               onTogglePlay={togglePlay}

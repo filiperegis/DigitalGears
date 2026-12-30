@@ -1,5 +1,14 @@
-import { BELT_LANES, COLORS, GEAR_THICKNESS, MESH_TOLERANCE } from '../config'
-import { angleDelta, meshDistance, meshPhaseAngle, meshPhaseOffset, pitchRadius } from './meshing'
+import { BELT_LANES, COLORS, GEAR_THICKNESS, MESH_TOLERANCE, MODULE } from '../config'
+import {
+  chainLayout,
+  chainPhaseOffset,
+  meshDistance,
+  meshPhaseOffset,
+  pitchRadius,
+  rackPhaseOffset,
+  rackReach,
+  toRackFrame,
+} from './meshing'
 import {
   createBody,
   type Assembly,
@@ -9,7 +18,7 @@ import {
   type PlacedPart,
   type Wheel,
 } from './types'
-import { dist2, AXIS_UP, type Vec2, type Vec3 } from './vec'
+import { dist2, AXIS_UP, pointAtAngle, type Vec2, type Vec3 } from './vec'
 
 /**
  * Altura de um "andar" de engrenagens. Compound liga o andar 0 ao andar 1.
@@ -185,6 +194,38 @@ export function addGearPulley(
   return part
 }
 
+/**
+ * Cremalheira: uma engrenagem esticada. O corpo dela desliza em vez de girar, e
+ * `angle` guarda a distância andada desde `home`.
+ */
+export function addRack(
+  assembly: Assembly,
+  position: Vec2,
+  teeth: number,
+  angle = 0,
+  level = 0,
+): PlacedPart {
+  const body = createBody(uid('b'), slideAxis(angle))
+  body.linear = true
+  assembly.bodies.set(body.id, body)
+
+  const part: PlacedPart = {
+    id: uid('p'),
+    kind: 'rack',
+    position,
+    home: position,
+    bodies: [body.id],
+    wheels: [{ bodyId: body.id, kind: 'rack', teeth, radius: 0, height: levelHeight(level), angle }],
+    color: COLORS.rack,
+  }
+  assembly.parts.set(part.id, part)
+  return part
+}
+
+function slideAxis(angle: number): Vec3 {
+  return { x: Math.cos(angle), y: 0, z: -Math.sin(angle) }
+}
+
 /** A roda de polia de uma peça — 'pulley' tem uma só, 'gearPulley' tem a de cima. */
 export function pulleyWheel(part: PlacedPart): Wheel | undefined {
   return part.wheels.find((w) => w.kind === 'pulley')
@@ -195,7 +236,7 @@ export function pulleyWheel(part: PlacedPart): Wheel | undefined {
  * Tangentes externas ⇒ as duas giram no MESMO sentido (ao contrário do
  * engrenamento, que sempre inverte).
  *
- * Não confere se a correia tem caminho livre: quem faz isso é `tryBelt`.
+ * Não confere se a correia tem caminho livre: quem faz isso é `tryLink`.
  */
 export function addBelt(
   assembly: Assembly,
@@ -230,18 +271,78 @@ export function addBelt(
   return part
 }
 
+/**
+ * Corrente entre duas engrenagens. Como a correia, mantém o sentido; como os
+ * dentes, não escorrega. Não confere se há caminho livre: quem faz isso é `tryLink`.
+ */
+export function addChain(
+  assembly: Assembly,
+  aId: PartId,
+  bId: PartId,
+  endWheels: [number, number] = [0, 0],
+): PlacedPart | null {
+  const a = assembly.parts.get(aId)
+  const b = assembly.parts.get(bId)
+  const wa = a?.wheels[endWheels[0]]
+  const wb = b?.wheels[endWheels[1]]
+  if (!a || !b || a === b || wa?.kind !== 'gear' || wb?.kind !== 'gear') return null
+
+  connect(assembly, wa.bodyId, wb.bodyId, 'chain', wa.teeth / wb.teeth, {
+    aPart: aId,
+    bPart: bId,
+    aTeeth: wa.teeth,
+    bTeeth: wb.teeth,
+  })
+
+  const part: PlacedPart = {
+    id: uid('p'),
+    kind: 'chain',
+    position: { x: (a.position.x + b.position.x) / 2, z: (a.position.z + b.position.z) / 2 },
+    bodies: [],
+    wheels: [],
+    color: COLORS.chain,
+    ends: [aId, bId],
+    endWheels,
+  }
+  assembly.parts.set(part.id, part)
+  return part
+}
+
+/** Correia ou corrente: liga duas peças e não tem lugar próprio na mesa. */
+export function isLink(part: PlacedPart): boolean {
+  return part.kind === 'belt' || part.kind === 'chain'
+}
+
+/** As duas rodas que a correia ou a corrente abraça. */
+export function linkEnds(
+  assembly: Assembly,
+  link: PlacedPart,
+): [{ part: PlacedPart; wheel: Wheel }, { part: PlacedPart; wheel: Wheel }] | null {
+  const [a, b] = (link.ends ?? []).map((id, i) => {
+    const part = assembly.parts.get(id)
+    const wheel = part && (link.kind === 'belt' ? pulleyWheel(part) : part.wheels[link.endWheels?.[i] ?? 0])
+    return part && wheel ? { part, wheel } : null
+  })
+  return a && b ? [a, b] : null
+}
+
 /** Correias presas a esta peça. */
 export function beltsOf(assembly: Assembly, partId: PartId): PlacedPart[] {
-  return [...assembly.parts.values()].filter((p) => p.kind === 'belt' && p.ends?.includes(partId))
+  return linksOf(assembly, partId).filter((p) => p.kind === 'belt')
+}
+
+/** Correias e correntes presas a esta peça. */
+export function linksOf(assembly: Assembly, partId: PartId): PlacedPart[] {
+  return [...assembly.parts.values()].filter((p) => isLink(p) && p.ends?.includes(partId))
 }
 
 export function findBelt(assembly: Assembly, a: PartId, b: PartId): PlacedPart | undefined {
-  for (const part of assembly.parts.values()) {
-    if (part.kind !== 'belt' || !part.ends) continue
-    const [x, y] = part.ends
-    if ((x === a && y === b) || (x === b && y === a)) return part
-  }
-  return undefined
+  return beltsOf(assembly, a).find((belt) => belt.ends!.includes(b))
+}
+
+/** Manivela vai em eixo que gira: correia, corrente e cremalheira não têm um. */
+export function canHoldCrank(part: PlacedPart): boolean {
+  return !isLink(part) && part.kind !== 'crank' && part.kind !== 'rack'
 }
 
 /**
@@ -251,7 +352,7 @@ export function findBelt(assembly: Assembly, a: PartId, b: PartId): PlacedPart |
  */
 export function attachCrank(assembly: Assembly, targetPartId: PartId): PlacedPart | null {
   const target = assembly.parts.get(targetPartId)
-  if (!target || target.kind === 'belt' || target.kind === 'crank') return null
+  if (!target || !canHoldCrank(target)) return null
 
   const bodyId = target.bodies[0]
   const body = assembly.bodies.get(bodyId)
@@ -292,20 +393,17 @@ export function removePart(assembly: Assembly, partId: PartId): void {
 
   for (const other of [...assembly.parts.values()]) {
     const dependsOnIt =
-      (other.kind === 'belt' && other.ends?.includes(partId)) ||
+      (isLink(other) && other.ends?.includes(partId)) ||
       (other.kind === 'crank' && other.mountedOn === partId)
     if (dependsOnIt) removePart(assembly, other.id)
   }
 
-  // A correia não tem corpo próprio: sem isto ela sumia da mesa, mas continuava
-  // transmitindo movimento.
-  if (part.kind === 'belt' && part.ends) {
-    const bodies = part.ends.map((id) => {
-      const end = assembly.parts.get(id)
-      return end && pulleyWheel(end)?.bodyId
-    })
+  // Correia e corrente não têm corpo próprio: sem isto elas sumiam da mesa, mas
+  // continuavam transmitindo movimento.
+  if (isLink(part)) {
+    const bodies = linkEnds(assembly, part)?.map((end) => end.wheel.bodyId) ?? []
     for (const [cid, c] of assembly.connections) {
-      if (c.kind === 'belt' && bodies.includes(c.a) && bodies.includes(c.b)) assembly.connections.delete(cid)
+      if (c.kind === part.kind && bodies.includes(c.a) && bodies.includes(c.b)) assembly.connections.delete(cid)
     }
   }
   if (part.kind === 'crank') assembly.driverBodyId = null
@@ -346,7 +444,7 @@ export function disconnectMeshes(assembly: Assembly, partId: PartId): void {
   if (!part) return
   const own = new Set(part.bodies)
   for (const [cid, c] of assembly.connections) {
-    if (c.kind !== 'mesh') continue
+    if (c.kind !== 'mesh' && c.kind !== 'rack') continue
     if (own.has(c.a) || own.has(c.b)) assembly.connections.delete(cid)
   }
 }
@@ -365,6 +463,7 @@ export function disconnectMeshes(assembly: Assembly, partId: PartId): void {
 export function syncMeshes(assembly: Assembly, movingPartId?: PartId): void {
   rebuildMeshConnections(assembly)
   phaseMeshes(assembly, movingPartId)
+  for (const rack of racksOf(assembly)) rack.rail = railFor(assembly, rack)
 }
 
 function* meshableWheels(
@@ -372,9 +471,56 @@ function* meshableWheels(
   excludePartId: PartId,
 ): Generator<{ part: PlacedPart; wheel: Wheel }> {
   for (const part of assembly.parts.values()) {
-    if (part.id === excludePartId || part.kind === 'belt' || part.kind === 'crank') continue
+    if (part.id === excludePartId) continue
     for (const w of part.wheels) yield { part, wheel: w }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Cremalheiras
+// ---------------------------------------------------------------------------
+
+export function racksOf(assembly: Assembly): PlacedPart[] {
+  return [...assembly.parts.values()].filter((part) => part.kind === 'rack')
+}
+
+/** O pinhão está engrenado nesta cremalheira? Devolve onde ele toca. */
+export function rackContact(
+  rack: Wheel,
+  rackPosition: Vec2,
+  gear: Wheel,
+  gearPosition: Vec2,
+): Vec2 | null {
+  if (gear.kind !== 'gear' || Math.abs(gear.height - rack.height) > 1e-6) return null
+  const { u, v } = toRackFrame(rackPosition, rack.angle ?? 0, gearPosition)
+  if (Math.abs(v - gear.radius) > MESH_TOLERANCE) return null
+  if (Math.abs(u) > rackReach(rack.teeth, gear.teeth) + 1e-6) return null
+  return pointAtAngle(rackPosition, rack.angle ?? 0, u)
+}
+
+/**
+ * Onde ficam as guias: de frente para o primeiro pinhão. Assim elas ficam paradas
+ * enquanto a cremalheira desliza, e ela nunca escapa delas antes de acabar o dente.
+ *
+ * Num andar alto elas têm postes até a mesa. Depois de assentadas não mudam mais de
+ * lugar, senão tirar o pinhão faria um poste nascer dentro de outra peça.
+ */
+function railFor(assembly: Assembly, rack: PlacedPart): Vec2 {
+  if (rack.rail && levelOfWheel(rack.wheels[0]) > 0) return rack.rail
+  for (const { part, wheel } of meshableWheels(assembly, rack.id)) {
+    const contact = rackContact(rack.wheels[0], rack.position, wheel, part.position)
+    if (contact) return contact
+  }
+  return rack.position
+}
+
+/** Desloca a cremalheira ao longo dela mesma, sem mudar o deslize acumulado. */
+function shiftRack(assembly: Assembly, bodyId: BodyId, distance: number): void {
+  const rack = racksOf(assembly).find((part) => part.bodies[0] === bodyId)
+  if (!rack) return
+  const angle = rack.wheels[0].angle ?? 0
+  rack.home = pointAtAngle(rack.home!, angle, distance)
+  rack.position = pointAtAngle(rack.position, angle, distance)
 }
 
 // ---------------------------------------------------------------------------
@@ -390,8 +536,14 @@ function pickGearColor(assembly: Assembly): string {
   return COLORS.gear[used % COLORS.gear.length]
 }
 
-/** Move a peça (e reposiciona a manivela montada nela). */
-export function movePart(assembly: Assembly, partId: PartId, position: Vec2, level: number): void {
+/** Move a peça (e reposiciona a manivela montada nela). `angle` só vale para cremalheira. */
+export function movePart(
+  assembly: Assembly,
+  partId: PartId,
+  position: Vec2,
+  level: number,
+  angle?: number,
+): void {
   const part = assembly.parts.get(partId)
   if (!part) return
 
@@ -401,6 +553,17 @@ export function movePart(assembly: Assembly, partId: PartId, position: Vec2, lev
     for (const w of part.wheels) w.height += delta * LEVEL_HEIGHT
   }
 
+  if (part.kind === 'rack') {
+    const wheel = part.wheels[0]
+    const body = assembly.bodies.get(wheel.bodyId)!
+    wheel.angle = angle ?? wheel.angle
+    body.axis = slideAxis(wheel.angle ?? 0)
+    // Posta com a mão, o deslize recomeça do zero ali.
+    body.angle = 0
+    part.home = position
+    part.rail = undefined
+  }
+
   const crank = findCrank(assembly)
   if (crank?.mountedOn === partId) crank.position = position
 }
@@ -408,15 +571,22 @@ export function movePart(assembly: Assembly, partId: PartId, position: Vec2, lev
 /** Recria todas as conexões de engrenamento da montagem inteira. */
 export function rebuildMeshConnections(assembly: Assembly): void {
   for (const [cid, c] of assembly.connections) {
-    if (c.kind === 'mesh') assembly.connections.delete(cid)
+    if (c.kind === 'mesh' || c.kind === 'rack') assembly.connections.delete(cid)
   }
 
   const seen = new Set<string>()
   for (const part of assembly.parts.values()) {
-    if (part.kind === 'belt' || part.kind === 'crank') continue
     for (const own of part.wheels) {
       if (own.kind !== 'gear') continue
       for (const { part: other, wheel: target } of meshableWheels(assembly, part.id)) {
+        if (target.kind === 'rack' && rackContact(target, other.position, own, part.position)) {
+          connect(assembly, own.bodyId, target.bodyId, 'rack', own.radius, {
+            aPart: part.id,
+            bPart: other.id,
+            aTeeth: own.teeth,
+            bTeeth: target.teeth,
+          })
+        }
         if (target.kind !== 'gear') continue
         // Só engrena quem está no mesmo andar e exatamente na distância certa.
         if (Math.abs(target.height - own.height) > 1e-6) continue
@@ -440,12 +610,63 @@ export function rebuildMeshConnections(assembly: Assembly): void {
 }
 
 /**
+ * Uma junção com dentes, reduzida ao que importa para a fase: quanto ela está fora
+ * (em ângulo de dente) e quanto esse erro muda quando cada lado anda um pouco.
+ */
+interface Joint {
+  error: () => number
+  rate: (bodyId: BodyId) => number
+}
+
+function jointOf(assembly: Assembly, edge: Connection): Joint | null {
+  const info = edge.mesh
+  const a = info && assembly.parts.get(info.aPart)
+  const b = info && assembly.parts.get(info.bPart)
+  const bodyA = assembly.bodies.get(edge.a)
+  const bodyB = assembly.bodies.get(edge.b)
+  if (!info || !a || !b || !bodyA || !bodyB) return null
+  const joint = (rateA: number, rateB: number, error: () => number): Joint => ({
+    error,
+    rate: (bodyId) => (bodyId === edge.a ? rateA : rateB),
+  })
+
+  if (edge.kind === 'rack') {
+    return joint(info.aTeeth, -2 / MODULE, () =>
+      rackPhaseOffset(info.aTeeth, bodyA.angle, a.position, info.bTeeth, b.wheels[0].angle ?? 0, b.position),
+    )
+  }
+  if (edge.kind === 'chain') {
+    const layout = chainLayout(a.position, info.aTeeth, b.position, info.bTeeth)
+    return (
+      layout &&
+      joint(-info.aTeeth, info.bTeeth, () =>
+        chainPhaseOffset(layout, info.aTeeth, bodyA.angle, info.bTeeth, bodyB.angle),
+      )
+    )
+  }
+  return joint(info.aTeeth, info.bTeeth, () =>
+    meshPhaseOffset(info.aTeeth, bodyA.angle, info.bTeeth, bodyB.angle, a.position, b.position),
+  )
+}
+
+/** Gira o corpo, ou desliza se for cremalheira, sem passar pela manivela. */
+function nudge(assembly: Assembly, bodyId: BodyId, amount: number): void {
+  const body = assembly.bodies.get(bodyId)!
+  if (body.linear) {
+    shiftRack(assembly, bodyId, amount)
+    return
+  }
+  body.angle += amount
+  body.phase = body.angle
+}
+
+/**
  * Acerta o ângulo de cada engrenagem para os dentes lerem como encaixados.
  *
- * Percorre o grafo de engrenamento a partir da manivela (ou, se não houver
- * manivela, da primeira peça) e resolve a condição de meio passo em cada
- * junção. Como as razões são exatas, essa defasagem inicial se mantém para
- * sempre — daí só ser preciso acertar a fase quando a montagem muda.
+ * Percorre o grafo das junções com dentes a partir das peças que já estavam na
+ * mesa e resolve a condição de meio passo em cada junção. Como as razões são
+ * exatas, essa defasagem inicial se mantém para sempre — daí só ser preciso
+ * acertar a fase quando a montagem muda.
  *
  * Uma engrenagem que fecha um círculo recebe a fase por dois caminhos, que em
  * geral não concordam. A diferença é dividida entre todas as junções do círculo:
@@ -453,33 +674,32 @@ export function rebuildMeshConnections(assembly: Assembly): void {
  * ficar com meio dente atravessado.
  */
 export function phaseMeshes(assembly: Assembly, movingPartId?: PartId): void {
-  const meshEdges = [...assembly.connections.values()].filter((c) => c.kind === 'mesh' && c.mesh)
-  if (meshEdges.length === 0) return
-
-  const neighbours = new Map<BodyId, Connection[]>()
-  for (const edge of meshEdges) {
-    for (const bodyId of [edge.a, edge.b]) {
-      const list = neighbours.get(bodyId)
-      if (list) list.push(edge)
-      else neighbours.set(bodyId, [edge])
+  const neighbours = new Map<BodyId, { next: BodyId; joint: Joint }[]>()
+  for (const edge of assembly.connections.values()) {
+    const joint = jointOf(assembly, edge)
+    if (!joint) continue
+    for (const [from, next] of [
+      [edge.a, edge.b],
+      [edge.b, edge.a],
+    ]) {
+      const list = neighbours.get(from)
+      if (list) list.push({ next, joint })
+      else neighbours.set(from, [{ next, joint }])
     }
   }
+  if (neighbours.size === 0) return
 
-  // Ordem das raízes: primeiro a manivela, que é quem tem um ângulo "de
-  // verdade"; depois as peças na ordem em que foram postas na mesa. Assim quem
-  // já estava lá fica parado e a peça nova é que se acomoda ao encaixe — o
-  // contrário faria a máquina inteira dar um pulo a cada peça adicionada.
-  const roots: BodyId[] = []
-  if (assembly.driverBodyId && neighbours.has(assembly.driverBodyId)) {
-    roots.push(assembly.driverBodyId)
-  }
+  // Ordem das raízes, isto é, de quem fica parado: as cremalheiras, porque para
+  // acertar o dente teriam de sair do lugar; a manivela, que tem um ângulo "de
+  // verdade"; as outras peças na ordem em que foram postas na mesa; e só no fim a
+  // que está na mão. O contrário faria a máquina inteira pular a cada peça nova.
   const moving = assembly.parts.get(movingPartId ?? '')
   const resting = [...assembly.parts.values()].filter((part) => part !== moving)
-  for (const part of moving ? [...resting, moving] : resting) {
-    for (const bodyId of part.bodies) {
-      if (neighbours.has(bodyId)) roots.push(bodyId)
-    }
-  }
+  const roots = [
+    ...resting.filter((part) => part.kind === 'rack').flatMap((part) => part.bodies),
+    ...(assembly.driverBodyId ? [assembly.driverBodyId] : []),
+    ...[...resting, ...(moving ? [moving] : [])].flatMap((part) => part.bodies),
+  ].filter((bodyId) => neighbours.has(bodyId))
 
   const visited = new Set<BodyId>()
   const fixed = new Set<BodyId>()
@@ -488,77 +708,33 @@ export function phaseMeshes(assembly: Assembly, movingPartId?: PartId): void {
     visited.add(root)
     fixed.add(root)
     const queue: BodyId[] = [root]
-
     while (queue.length > 0) {
       const current = queue.shift()!
-      for (const edge of neighbours.get(current) ?? []) {
-        const next = edge.a === current ? edge.b : edge.a
+      for (const { next, joint } of neighbours.get(current) ?? []) {
         if (visited.has(next)) continue
-
-        const info = edge.mesh!
-        const currentIsA = edge.a === current
-        const parentPart = assembly.parts.get(currentIsA ? info.aPart : info.bPart)
-        const childPart = assembly.parts.get(currentIsA ? info.bPart : info.aPart)
-        const parentBody = assembly.bodies.get(current)
-        const childBody = assembly.bodies.get(next)
-
-        if (parentPart && childPart && parentBody && childBody) {
-          const childTeeth = currentIsA ? info.bTeeth : info.aTeeth
-          const wanted = meshPhaseAngle(
-            currentIsA ? info.aTeeth : info.bTeeth,
-            parentBody.angle,
-            childTeeth,
-            parentPart.position,
-            childPart.position,
-          )
-          // Girar um dente inteiro dá no mesmo encaixe: vai para o mais próximo,
-          // senão os raios da engrenagem saltam quando a montagem muda.
-          childBody.angle += angleDelta(0, (wanted - childBody.angle) * childTeeth) / childTeeth
-          childBody.phase = childBody.angle
-        }
-
+        // O erro já vem como o dente equivalente mais próximo: os raios da
+        // engrenagem não saltam quando a montagem muda.
+        nudge(assembly, next, -joint.error() / joint.rate(next))
         visited.add(next)
         queue.push(next)
       }
     }
   }
 
-  spreadLoopError(assembly, neighbours, fixed)
-}
-
-/** Mínimos quadrados sobre as junções, por relaxação. Sem círculos, não faz nada. */
-function spreadLoopError(
-  assembly: Assembly,
-  neighbours: Map<BodyId, Connection[]>,
-  fixed: Set<BodyId>,
-): void {
-  const offset = (edge: Connection): number => {
-    const info = edge.mesh!
-    return meshPhaseOffset(
-      info.aTeeth,
-      assembly.bodies.get(edge.a)!.angle,
-      info.bTeeth,
-      assembly.bodies.get(edge.b)!.angle,
-      assembly.parts.get(info.aPart)!.position,
-      assembly.parts.get(info.bPart)!.position,
-    )
-  }
-
+  // Mínimos quadrados sobre as junções, por relaxação. Sem círculos, não faz nada.
   for (let pass = 0; pass < 400; pass++) {
     let largest = 0
-    for (const [bodyId, edges] of neighbours) {
+    for (const [bodyId, joints] of neighbours) {
       if (fixed.has(bodyId)) continue
       let push = 0
       let weight = 0
-      for (const edge of edges) {
-        const teeth = edge.a === bodyId ? edge.mesh!.aTeeth : edge.mesh!.bTeeth
-        push += teeth * offset(edge)
-        weight += teeth * teeth
+      for (const { joint } of joints) {
+        const rate = joint.rate(bodyId)
+        push += rate * joint.error()
+        weight += rate * rate
       }
       const step = push / weight
-      const body = assembly.bodies.get(bodyId)!
-      body.angle -= step
-      body.phase = body.angle
+      nudge(assembly, bodyId, -step)
       largest = Math.max(largest, Math.abs(step))
     }
     if (largest < 1e-10) return

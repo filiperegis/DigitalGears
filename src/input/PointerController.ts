@@ -3,7 +3,7 @@ import type { ScreenPoint } from '../scene/CameraRig'
 import { angleDelta } from '../model/meshing'
 import type { PartId } from '../model/types'
 import type { Vec2 } from '../model/vec'
-import type { Workshop } from '../Workshop'
+import type { Pose, Workshop } from '../Workshop'
 
 /** Distância em pixels a partir da qual o gesto vira arrasto, e não toque. */
 const DRAG_THRESHOLD = { mouse: 5, touch: 10 }
@@ -20,6 +20,8 @@ const TOUCH_SLOP = 16
 interface Hit {
   partId: PartId
   role: string
+  /** Qual roda da peça foi tocada. */
+  wheel?: number
 }
 
 type Gesture =
@@ -43,7 +45,7 @@ type Gesture =
       startedAt: number
       /** Deslocamento entre o ponto tocado e o centro da peça. */
       grabOffset: Vec2
-      origin: { position: Vec2; level: number }
+      origin: Pose
       planeY: number
     }
   | {
@@ -190,7 +192,8 @@ export class PointerController {
         g.time = event.timeStamp
         g.angle += turn
         g.lastPointerAngle = angle
-        this.workshop.setDriverAngle(g.angle)
+        // No fim do curso a manivela não anda, e o dedo não acumula volta à toa.
+        g.angle = this.workshop.setDriverAngle(g.angle)
         break
       }
     }
@@ -319,8 +322,8 @@ export class PointerController {
       return
     }
 
-    // Correia, manivela e peça travada da lição não se arrastam: giram a mesa.
-    if (part.locked || part.kind === 'belt' || part.kind === 'crank') return
+    // Correia, corrente, manivela e peça travada da lição não se arrastam: giram a mesa.
+    if (part.locked || part.wheels.length === 0) return
 
     // Tudo no plano da própria peça, para ela seguir o dedo sem escorregar.
     const planeY = part.wheels[0]?.height ?? 0
@@ -332,7 +335,7 @@ export class PointerController {
       partId: part.id,
       startedAt: performance.now(),
       grabOffset: { x: part.position.x - grabbed.x, z: part.position.z - grabbed.z },
-      origin: { position: { ...part.position }, level: this.workshop.levelOf(part) },
+      origin: this.workshop.poseOf(part),
       planeY,
     }
     this.workshop.beginDrag(part.id)
@@ -353,7 +356,8 @@ export class PointerController {
         if (this.workshop.mountCrank(hit.partId)) this.workshop.setTool('move')
         return
       case 'belt':
-        this.workshop.tapForBelt(hit.partId)
+      case 'chain':
+        this.workshop.tapForLink(tool, hit.partId, hit.wheel)
         return
       case 'move': {
         const part = this.workshop.assembly.parts.get(hit.partId)
@@ -386,7 +390,8 @@ export class PointerController {
       if (handle) return handle
     }
 
-    const direct = this.workshop.views.pick(this.rig.rayAt(point))
+    const accepts = (partId: PartId) => this.workshop.toolFits(partId)
+    const direct = this.workshop.views.pick(this.rig.rayAt(point), accepts)
     if (direct || !touch) return direct
     for (let i = 0; i < 8; i++) {
       const angle = (i / 8) * Math.PI * 2
@@ -394,7 +399,7 @@ export class PointerController {
         x: point.x + Math.cos(angle) * TOUCH_SLOP,
         y: point.y + Math.sin(angle) * TOUCH_SLOP,
       }
-      const hit = this.workshop.views.pick(this.rig.rayAt(near))
+      const hit = this.workshop.views.pick(this.rig.rayAt(near), accepts)
       if (hit) return hit
     }
     return null

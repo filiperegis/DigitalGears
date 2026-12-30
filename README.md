@@ -37,6 +37,8 @@ omega = ratio × driverOmega
 | Engrenamento | **inverte** | `−(N_origem / N_destino)` |
 | Compound (mesmo eixo) | igual | `+1` |
 | Correia | igual | `+(r_origem / r_destino)` |
+| Corrente | igual | `+(N_origem / N_destino)` |
+| Cremalheira | vira linha reta | `+r_pinhão` (distância por radiano) |
 | Cônica (90°) | muda de eixo | `±(N_origem / N_destino)` |
 
 **Por que não integrar `angle += ω·dt` por corpo:** integrar acumula erro de
@@ -56,10 +58,23 @@ N_A·(φ_A − θ) + N_B·(φ_B − θ − π) ≡ π   (mod 2π)
 da manivela e resolve essa condição em cada junção. Como as razões são exatas,
 basta acertar a fase quando a montagem muda.
 
+**Cremalheira.** O corpo dela é `linear`: desliza em vez de girar, e `angle` guarda a
+distância andada. As fórmulas são as mesmas, e a posição na mesa também é função de
+`driverAngle` (`home + eixo × angle`), então nada deriva.
+
+O curso é finito. `crankRange` ([placement.ts](src/model/placement.ts)) descobre até
+onde a manivela pode ir antes de os dentes acabarem ou de ela bater em outra peça.
+No fim do curso a manivela para na mão, e o motor volta para o outro lado: é o vai
+e vem. As guias ficam presas à mesa, de frente para o pinhão.
+
+**Corrente.** O comprimento quase nunca dá um número inteiro de elos. A sobra é
+dividida entre os dois trechos retos (`chainLayout`), e em cima das engrenagens todo
+pino cai exatamente num vão.
+
 **Travamento.** Se o solver alcança um corpo por dois caminhos com velocidades
 inconsistentes — um laço com número ímpar de engrenamentos, por exemplo —, a
 máquina está fisicamente impossível: zera o componente inteiro e avisa. É a
-lição 6.
+lição 7.
 
 **Círculos fechados.** Uma engrenagem que fecha um círculo recebe a fase por dois
 caminhos que em geral não concordam. O desencontro é dividido entre as junções e
@@ -74,6 +89,11 @@ As peças são corpos sólidos ([placement.ts](src/model/placement.ts)):
   engrenagens de 24 dentes ou mais alcançam a roda de cima do eixo duplo 24▸8;
 - a correia exige polias na mesma altura e caminho livre. Uma polia solta sobe
   sozinha até a altura da outra, e cada polia tem três sulcos;
+- a corrente segue as mesmas regras, uma por roda, e ocupa o lugar dos dentes que
+  abraça: ali não cabe outra engrenagem. Num eixo duplo, ela vai para a roda tocada
+  ou, se não couber, para a outra;
+- a cremalheira engrena com o pinhão só no trecho com dentes. Num andar alto, as
+  guias têm postes até a mesa;
 - a manivela tem inércia: solta girando, ela segue no embalo até o atrito parar.
 
 Máquinas salvas antes dessas regras abrem como foram montadas. Um teste faz
@@ -88,13 +108,13 @@ src/
     meshing.ts          raios, distância de encaixe, fase, tangentes de correia
     KinematicSolver.ts  propagação de razão + detecção de travamento
     assembly.ts         peças, conexões, fase
-    placement.ts        colisão, encaixe (snapping) e correias
+    placement.ts        colisão, encaixe (snapping), correias, correntes e curso
   scene/        SceneManager (luz, loop, enquadramento), CameraRig, Grid, PartViews
   parts/        geometria procedural das engrenagens, correias, catálogo
   input/        PointerController (gestos de toque e mouse)
   ui/           React: controles, paleta, painel de lição, paywall, diálogos
   modes/        FreeMode (salvar/abrir, rascunho automático) e LessonMode
-  lessons/      as 6 lições declarativas + regras de sucesso
+  lessons/      as 8 lições declarativas + regras de sucesso
   services/     localStorage, compra, som
 ```
 
@@ -111,6 +131,7 @@ navegador.
 | Um dedo no resto da tela | gira e inclina a mesa |
 | Dois dedos | arrasta, aproxima e gira a mesa, tudo junto |
 | Toque sem arrastar | usa a ferramenta atual na peça |
+| Botão Virar (com uma cremalheira selecionada) | gira 45°, em volta do pinhão se engrenada |
 | Centralizar | enquadra a máquina; tocando de novo, a mesa inteira |
 
 No mouse, a roda aproxima e o botão direito (ou shift) arrasta a mesa.
@@ -120,8 +141,8 @@ No mouse, a roda aproxima e o botão direito (ou shift) arrasta a mesa.
 | Fase | Situação |
 |---|---|
 | 1 — Núcleo | pronta |
-| 2 — Peças completas | pronta (compound, cônica, polias (com engrenagem no eixo), correia, travamento) |
-| 3 — Modo Lição | pronta (6 lições, progresso salvo, lição do dia por data) |
+| 2 — Peças completas | pronta (compound, cônica, cremalheira, polias (com engrenagem no eixo), correia, corrente, travamento) |
+| 3 — Modo Lição | pronta (8 lições, progresso salvo, lição do dia por data) |
 | 4 — Compra + polimento | pronta com **compra simulada** |
 | 5 — Pagamento real | **não feita** (opcional no brief) |
 

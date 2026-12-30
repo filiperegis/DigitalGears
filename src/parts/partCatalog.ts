@@ -1,5 +1,5 @@
-import { GEAR_SIZES } from '../config'
-import { pitchRadius } from '../model/meshing'
+import { GEAR_SIZES, RACK_SIZES } from '../config'
+import { pitchRadius, rackHalfLength } from '../model/meshing'
 
 /** Definição declarativa de uma peça que a paleta pode criar. */
 export type PartSpec =
@@ -8,8 +8,7 @@ export type PartSpec =
   | { kind: 'bevel'; inTeeth: number; outTeeth: number }
   | { kind: 'pulley'; radius: number }
   | { kind: 'gearPulley'; teeth: number; pulleyRadius: number }
-  | { kind: 'belt' }
-  | { kind: 'crank' }
+  | { kind: 'rack'; teeth: number; angle?: number }
 
 export interface PaletteItem {
   id: string
@@ -40,6 +39,13 @@ export const PALETTE: PaletteItem[] = [
     hint: 'freia',
     spec: { kind: 'compound', bottomTeeth: 24, topTeeth: 8 },
   },
+  // Giro vira linha reta: a engrenagem empurra a cremalheira para lá e para cá.
+  ...RACK_SIZES.map(({ studs, teeth }) => ({
+    id: `rack-${teeth}`,
+    label: `1×${studs}`,
+    hint: 'cremalheira',
+    spec: { kind: 'rack', teeth } as PartSpec,
+  })),
   // A peça cônica ('bevel-16-16') fica de fora da paleta por enquanto —
   // ainda não está pronta para uso, mas o kind 'bevel' continua implementado
   // (ver PartSpec e createPart) para retomar depois.
@@ -84,7 +90,7 @@ export function specFootprint(spec: PartSpec): number {
       return spec.radius
     case 'gearPulley':
       return Math.max(pitchRadius(spec.teeth), spec.pulleyRadius)
-    default:
-      return 1
+    case 'rack':
+      return rackHalfLength(spec.teeth)
   }
 }

@@ -17,14 +17,19 @@ export const GEAR_THICKNESS = 0.5
 /** Tamanhos de engrenagem comum oferecidos na paleta (número de dentes). */
 export const GEAR_SIZES = [8, 12, 16, 24, 32] as const
 
+/** Tamanhos de cremalheira: furos de comprimento (como no catálogo) e dentes. */
+export const RACK_SIZES = [
+  { studs: 7, teeth: 8 },
+  { studs: 10, teeth: 16 },
+] as const
+
 /**
  * Metade do lado da mesa de construção, em unidades de mundo.
  *
- * A maior engrenagem (32 dentes) tem ~5 de raio externo e duas delas precisam
- * de 9,6 entre centros. Uma mesa menor que esta não comporta duas das grandes
- * lado a lado, e tocar na paleta deixava de pôr peça.
+ * A cremalheira grande tem 21,5 de comprimento e ainda precisa de espaço para
+ * correr para os dois lados.
  */
-export const TABLE_HALF = 12
+export const TABLE_HALF = 16
 
 /** Passo da grade da mesa. */
 export const GRID_STEP = 1
@@ -62,6 +67,20 @@ export const PULLEY_LIP = 0.12
 
 export const BELT_RADIUS = 0.06
 
+/** Metade da largura da corrente, vista de cima. */
+export const CHAIN_HALF_WIDTH = 0.17
+
+/** Cremalheira: comprimento de cada ponta sem dentes. */
+export const RACK_END = 3.2
+/** Cremalheira: da linha de passo até as costas. */
+export const RACK_BACK = 1.2
+/** Espaço atrás das costas ocupado pelas guias. */
+export const RACK_GUIDE = 0.4
+/** Distância das guias ao ponto em que o pinhão toca. A cremalheira nunca escapa delas. */
+export const RACK_GUIDE_SPREAD = 3.2
+/** Num andar alto, distância das costas até os postes das guias. */
+export const RACK_POST_OFFSET = 0.6
+
 /** Alturas dos sulcos da polia, a partir do centro dela. O do meio é usado primeiro. */
 export const BELT_LANES = [0, 0.14, -0.14] as const
 
@@ -77,6 +96,8 @@ export const COLORS = {
   bevel: '#37bfc0',
   pulley: '#8c6ff0',
   belt: '#3d4757',
+  chain: '#69727d',
+  rack: '#465059',
   crank: '#2f3b4c',
   crankHandle: '#f5d33c',
   hub: '#33404f',

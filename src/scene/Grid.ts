@@ -58,7 +58,7 @@ function woodTexture(): THREE.CanvasTexture {
     return seed / 2147483647
   }
 
-  const planks = 6
+  const planks = 8
   const width = px / planks
   for (let p = 0; p < planks; p++) {
     const y0 = p * width

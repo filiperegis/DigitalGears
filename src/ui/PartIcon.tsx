@@ -1,6 +1,6 @@
 import { COLORS } from '../config'
-import { outerRadius, pitchRadius } from '../model/meshing'
-import { gearOutline, hubRadius } from '../parts/GearGeometry'
+import { outerRadius, pitchRadius, rackToothedHalf } from '../model/meshing'
+import { gearOutline, hubRadius, rackOutline } from '../parts/GearGeometry'
 import type { PartSpec } from '../parts/partCatalog'
 
 /** Maior peça da paleta: define a escala, para o tamanho no ícone ser comparável. */
@@ -8,9 +8,10 @@ const LARGEST = outerRadius(32)
 
 /** Desenho da peça vista de cima, com os dentes de verdade e o tamanho relativo. */
 export function PartIcon({ spec }: { spec: PartSpec }) {
+  if (spec.kind === 'rack') return <Rack teeth={spec.teeth} />
   const radius = radiusOf(spec)
   // Escala amortecida: a de 8 dentes continua visível ao lado da de 32.
-  const size = 14 + 18 * (radius / LARGEST)
+  const size = 13 + 15 * (radius / LARGEST)
   const box = radius * 1.04
   return (
     <svg width={size} height={size} viewBox={`${-box} ${-box} ${box * 2} ${box * 2}`} aria-hidden>
@@ -70,6 +71,23 @@ function Gear({ teeth, color }: { teeth: number; color: string }) {
       <polygon points={points} fill={color} />
       <circle r={hubRadius(teeth)} fill="#fff" />
     </>
+  )
+}
+
+/** Fora da escala e encurtada: no tamanho real, os dentes virariam um borrão. */
+function Rack({ teeth }: { teeth: number }) {
+  const shown = teeth > 8 ? 7 : 4
+  const half = rackToothedHalf(shown) + 1.9
+  const points = rackOutline(shown, half)
+    .map((p) => `${p.x.toFixed(3)},${(-p.y).toFixed(3)}`)
+    .join(' ')
+  return (
+    <svg width={half * 11} height={18} viewBox={`${-half} -0.6 ${half * 2} 2`} aria-hidden>
+      <polygon points={points} fill={COLORS.rack} strokeLinejoin="round" stroke={COLORS.rack} strokeWidth={0.12} />
+      {[-1, 1].map((side) => (
+        <circle key={side} cx={side * (half - 0.75)} cy={0.6} r={0.36} fill="#fff" />
+      ))}
+    </svg>
   )
 }
 

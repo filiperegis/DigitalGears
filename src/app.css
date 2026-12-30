@@ -136,6 +136,10 @@ button:disabled {
 .base {
   grid-area: base;
   justify-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
 .lado-pecas {
@@ -260,6 +264,17 @@ button:disabled {
   border-radius: 999px;
 }
 
+.virar {
+  min-height: 56px;
+  padding: 0 20px 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 999px;
+}
+
 .tocar.apagado {
   background: #dfe8f0;
   color: var(--tinta-suave);
@@ -330,7 +345,7 @@ button:disabled {
 .peca {
   flex: 0 0 auto;
   width: 60px;
-  min-height: 48px;
+  min-height: 45px;
   padding: 1px 0;
   display: flex;
   flex-direction: column;
@@ -356,7 +371,7 @@ button:disabled {
 }
 
 .peca .desenho {
-  height: 32px;
+  height: 28px;
   display: grid;
   place-items: center;
 }
@@ -415,6 +430,10 @@ button:disabled {
 @media (orientation: portrait) {
   .ui {
     grid-template: 'lateral alto' auto 'lateral .' 1fr 'lateral base' auto 'pecas pecas' auto / auto 1fr;
+  }
+  /* As peças ficam no rodapé: o aviso sobe para não cobrir o Brincar. */
+  body .toast {
+    bottom: calc(152px + env(safe-area-inset-bottom));
   }
   .lado-pecas {
     justify-content: center;

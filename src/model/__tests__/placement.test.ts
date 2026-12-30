@@ -5,6 +5,7 @@ import {
   addCompoundGear,
   addGearPulley,
   addPulley,
+  addRack,
   addSpurGear,
   attachCrank,
   beltsOf,
@@ -18,10 +19,11 @@ import {
 } from '../assembly'
 import { applyDriverAngle, solve } from '../KinematicSolver'
 import { meshDistance, meshError, pitchRadius } from '../meshing'
-import { computeSnap, isPlacementValid, tryBelt } from '../placement'
+import { computeSnap, crankRange, isPlacementValid, tryLink } from '../placement'
 import { createAssembly, type Assembly, type PlacedPart } from '../types'
 
 const at = (x: number, z = 0) => ({ x, z })
+const tryBelt = (on: Assembly, a: string, b: string) => tryLink(on, 'belt', a, b)
 let assembly: Assembly
 
 beforeEach(() => {
@@ -31,7 +33,7 @@ beforeEach(() => {
 
 function drag(part: PlacedPart, x: number, z = 0) {
   const snap = computeSnap(assembly, part.id, part.wheels, at(x, z))
-  if (snap.valid) movePart(assembly, part.id, snap.position, snap.level)
+  if (snap.valid) movePart(assembly, part.id, snap.position, snap.level, snap.angle)
   return snap
 }
 
@@ -178,7 +180,7 @@ describe('jogadas ao acaso', () => {
     }
   }
 
-  it.each(Array.from({ length: 12 }, (_, i) => i + 1))('semente %i: nada se atravessa', (seed) => {
+  it.each(Array.from({ length: 40 }, (_, i) => i + 1))('semente %i: nada se atravessa', (seed) => {
     const next = random(seed)
     const spot = () => at((next() - 0.5) * 18, (next() - 0.5) * 18)
     const makers = [
@@ -187,6 +189,7 @@ describe('jogadas ao acaso', () => {
       () => addCompoundGear(assembly, at(0), 24, 8),
       () => addPulley(assembly, at(0), pitchRadius(8)),
       () => addGearPulley(assembly, at(0), 12, pitchRadius(8)),
+      () => addRack(assembly, at(0), 8, (Math.floor(next() * 8) * Math.PI) / 4),
     ]
 
     for (let step = 0; step < 60; step++) {
@@ -198,13 +201,20 @@ describe('jogadas ao acaso', () => {
         if (!drag(part, p.x, p.z).valid) removePart(assembly, part.id)
       } else if (action < 0.55 && movable.length > 1) {
         const pick = () => movable[Math.floor(next() * movable.length)].id
-        tryBelt(assembly, pick(), pick())
+        tryLink(assembly, next() < 0.5 ? 'belt' : 'chain', pick(), pick())
       } else if (movable.length > 0) {
         const p = spot()
         drag(movable[Math.floor(next() * movable.length)], p.x, p.z)
       }
       syncMeshes(assembly)
-      solve(assembly)
+      const round = [...assembly.parts.values()].filter((p) => p.wheels.length > 0 && p.kind !== 'rack')
+      if (round.length > 0 && next() < 0.3) attachCrank(assembly, round[Math.floor(next() * round.length)].id)
+      if (!solve(assembly).jammed) {
+        // Gira a máquina dentro do curso que as cremalheiras permitem.
+        const range = crankRange(assembly)
+        const k = next()
+        applyDriverAngle(assembly, range ? range.min + (range.max - range.min) * k : assembly.driverAngle + k * 9)
+      }
 
       for (const part of assembly.parts.values()) {
         if (part.wheels.length === 0) continue
@@ -213,8 +223,10 @@ describe('jogadas ao acaso', () => {
         expect((part.wheels[0].height - GEAR_THICKNESS / 2) / LEVEL_HEIGHT).toBeCloseTo(level, 9)
         expect(isPlacementValid(assembly, part.id, part.wheels, part.position, level)).toBe(true)
       }
-      const belts = [...assembly.parts.values()].filter((p) => p.kind === 'belt').length
-      expect([...assembly.connections.values()].filter((c) => c.kind === 'belt')).toHaveLength(belts)
+      for (const kind of ['belt', 'chain'] as const) {
+        const links = [...assembly.parts.values()].filter((p) => p.kind === kind).length
+        expect([...assembly.connections.values()].filter((c) => c.kind === kind)).toHaveLength(links)
+      }
     }
   })
 })

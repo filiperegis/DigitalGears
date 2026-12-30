@@ -1,11 +1,21 @@
 import * as THREE from 'three'
-import { COLORS, SHAFT_RADIUS } from '../config'
-import { pulleyWheel } from '../model/assembly'
-import { outerRadius, pitchRadius, wheelRim } from '../model/meshing'
+import { CHAIN_HALF_WIDTH, COLORS, RACK_BACK, RACK_GUIDE_SPREAD, RACK_POST_OFFSET, SHAFT_RADIUS } from '../config'
+import { isLink, linkEnds } from '../model/assembly'
+import {
+  beltPath,
+  chainLayout,
+  chainPins,
+  outerRadius,
+  pitchRadius,
+  TOOTH_PITCH,
+  wheelRim,
+  type ChainLayout,
+} from '../model/meshing'
 import type { Assembly, PartId, PlacedPart, Wheel } from '../model/types'
-import { buildBelt, type BeltShape } from '../parts/BeltGeometry'
+import { buildBelt, loopTouchGeometry, type BeltShape } from '../parts/BeltGeometry'
 import {
   bevelGearGeometry,
+  chainLinkGeometry,
   crankArmGeometry,
   crankGripGeometry,
   gearGeometry,
@@ -13,6 +23,11 @@ import {
   keyGeometry,
   nutGeometry,
   pulleyGeometry,
+  rackArmGeometry,
+  rackGeometry,
+  rackGuideGeometry,
+  rackHaloGeometry,
+  rackTouchGeometry,
   shaftGeometry,
   sleeveGeometry,
   standGeometry,
@@ -26,6 +41,8 @@ const CRANK_ARM_FACTOR = 0.72
 const CRANK_MIN_ARM = 0.9
 /** Quanto o eixo sobra acima da roda. */
 const SHAFT_TIP = 0.34
+/** A cremalheira é mais alta que a engrenagem: subida para não afundar na mesa. */
+const RACK_LIFT = 0.1
 
 export type HighlightKind = 'none' | 'selected' | 'invalid' | 'jam' | 'target'
 
@@ -49,6 +66,10 @@ interface PartView {
   handle?: THREE.Object3D
   /** Correia: a textura corre junto com a polia `bodyId`. */
   belt?: { shape: BeltShape; bodyId: string; radius: number }
+  /** Corrente: um elo por pino, reposicionados conforme a engrenagem `bodyId`. */
+  chain?: { links: THREE.InstancedMesh; layout: ChainLayout; bodyId: string; teeth: number; shownAt?: number }
+  /** Cremalheira: a parte que desliza; as guias ficam paradas. */
+  slider?: { object: THREE.Object3D; guides: THREE.Object3D; partId: PartId }
 }
 
 /** Aço dos eixos e ferragens. Compartilhado: não muda de cor nem de realce. */
@@ -123,6 +144,11 @@ export class PartViews {
         const angle = assembly.bodies.get(view.belt.bodyId)?.angle ?? 0
         view.belt.shape.run(angle * view.belt.radius)
       }
+      if (view.slider) {
+        const at = assembly.parts.get(view.slider.partId)?.position
+        if (at) view.slider.object.position.set(at.x, 0, at.z)
+      }
+      if (view.chain) runChain(view.chain, assembly.bodies.get(view.chain.bodyId)?.angle ?? 0)
     }
   }
 
@@ -153,11 +179,19 @@ export class PartViews {
     return handle ? { position: handle.getWorldPosition(new THREE.Vector3()) } : null
   }
 
-  /** Peça sob o ponteiro, se houver. */
-  pick(raycaster: THREE.Raycaster): { partId: PartId; role: string } | null {
-    const hit = raycaster.intersectObjects(this.touchable, false)[0]
+  /**
+   * Peça sob o ponteiro, se houver. Uma peça que passa `accepts` ganha das que estão
+   * na frente dela: uma corrente por cima não pode roubar o toque da engrenagem.
+   */
+  pick(
+    raycaster: THREE.Raycaster,
+    accepts: (partId: PartId) => boolean = () => true,
+  ): { partId: PartId; role: string; wheel?: number } | null {
+    const hits = raycaster.intersectObjects(this.touchable, false)
+    const hit = hits.find((h) => accepts(h.object.userData.partId)) ?? hits[0]
     if (!hit) return null
-    return { partId: hit.object.userData.partId, role: hit.object.userData.role ?? 'body' }
+    const { partId, role, wheel } = hit.object.userData
+    return { partId, role: role ?? 'body', wheel }
   }
 
   dispose(): void {
@@ -171,6 +205,7 @@ export class PartViews {
   private disposeView(view: PartView): void {
     view.root.removeFromParent()
     view.belt?.shape.dispose()
+    view.chain?.links.dispose()
     view.root.traverse((node) => {
       const mesh = node as THREE.Mesh
       if (!mesh.isMesh) return
@@ -184,8 +219,18 @@ export class PartViews {
 
   /** Põe a view no lugar da peça. A manivela segue a peça em que está montada. */
   private place(view: PartView, assembly: Assembly, part: PlacedPart): void {
-    // A correia é desenhada em coordenadas da mesa.
-    if (part.kind === 'belt') return
+    // Correia e corrente são desenhadas em coordenadas da mesa.
+    if (isLink(part)) return
+    if (view.slider) {
+      const angle = part.wheels[0].angle ?? 0
+      const rail = part.rail ?? part.position
+      view.slider.object.position.set(part.position.x, 0, part.position.z)
+      view.slider.object.rotation.y = angle
+      const { guides } = view.slider
+      guides.position.set(rail.x, 0, rail.z)
+      guides.rotation.y = angle
+      return
+    }
     const anchor = (part.mountedOn && assembly.parts.get(part.mountedOn)) || part
     view.root.position.set(anchor.position.x, 0, anchor.position.z)
   }
@@ -200,10 +245,12 @@ export class PartViews {
     }
 
     if (part.kind === 'belt') this.buildBelt(view, assembly, part)
+    else if (part.kind === 'chain') this.buildChain(view, assembly, part)
+    else if (part.kind === 'rack') this.buildRack(view, part)
     else if (part.kind === 'crank') this.buildCrank(view, assembly, part)
     else this.buildWheels(view, part)
 
-    if (part.marker === 'alvo') this.addFlag(view, part)
+    if (part.marker === 'alvo') this.addFlag(view, part, view.slider?.object ?? view.root)
     return view
   }
 
@@ -259,7 +306,8 @@ export class PartViews {
     view.root.add(rotor)
     view.rotating.push({ object: rotor, bodyId: bottom.bodyId, base: new THREE.Quaternion(), axis: UP.clone() })
 
-    flat.forEach((wheel, i) => {
+    flat.forEach((wheel) => {
+      const i = part.wheels.indexOf(wheel)
       // A roda de cima um pouco mais clara, para as duas não virarem um borrão.
       const color = i === 0 ? part.color : new THREE.Color(part.color).offsetHSL(0, 0, 0.1)
       const geometry =
@@ -269,7 +317,8 @@ export class PartViews {
             ? bevelGearGeometry(wheel.teeth)
             : gearGeometry(wheel.teeth)
       this.solid(rotor, geometry, this.plastic(view, color), wheel.height)
-      this.touchShape(view, view.root, part.id, touchDiscGeometry(wheelRim(wheel)), wheel.height)
+      const touch = this.touchShape(view, view.root, part.id, touchDiscGeometry(wheelRim(wheel)), wheel.height)
+      touch.userData.wheel = i
     })
 
     if (top !== bottom) {
@@ -323,10 +372,9 @@ export class PartViews {
   }
 
   private buildBelt(view: PartView, assembly: Assembly, part: PlacedPart): void {
-    const [a, b] = (part.ends ?? []).map((id) => assembly.parts.get(id))
-    const wa = a && pulleyWheel(a)
-    const wb = b && pulleyWheel(b)
-    if (!a || !b || !wa || !wb) return
+    const ends = linkEnds(assembly, part)
+    if (!ends) return
+    const [{ part: a, wheel: wa }, { part: b, wheel: wb }] = ends
 
     const shape = buildBelt(
       { center: a.position, radius: wa.radius, height: wa.height },
@@ -342,6 +390,61 @@ export class PartViews {
     )
     this.touchShape(view, view.root, part.id, shape.touchGeometry)
     view.belt = { shape, bodyId: wa.bodyId, radius: wa.radius }
+  }
+
+  /** Elos iguais numa malha instanciada: dezenas deles custam um desenho só. */
+  private buildChain(view: PartView, assembly: Assembly, part: PlacedPart): void {
+    const ends = linkEnds(assembly, part)
+    if (!ends) return
+    const [{ part: a, wheel: wa }, { part: b, wheel: wb }] = ends
+    const layout = chainLayout(a.position, wa.teeth, b.position, wb.teeth)
+    const path = beltPath(a.position, wa.radius, b.position, wb.radius)
+    if (!layout || !path) return
+
+    const material = this.plastic(view, part.color, { metalness: 0.75, roughness: 0.36 })
+    const links = new THREE.InstancedMesh(chainLinkGeometry(), material, layout.links)
+    links.position.y = wa.height
+    links.castShadow = true
+    links.receiveShadow = true
+    // Os elos andam: a esfera calculada na criação ficaria velha.
+    links.frustumCulled = false
+    view.root.add(links)
+    view.chain = { links, layout, bodyId: wa.bodyId, teeth: wa.teeth }
+    this.touchShape(view, view.root, part.id, loopTouchGeometry(path.points, wa.height, CHAIN_HALF_WIDTH + 0.06))
+  }
+
+  /** A barra que desliza e as duas guias, presas à mesa, que a seguram. */
+  private buildRack(view: PartView, part: PlacedPart): void {
+    const [{ teeth, height }] = part.wheels
+    const y = height + RACK_LIFT
+
+    const slider = new THREE.Group()
+    const guides = new THREE.Group()
+    view.root.add(slider, guides)
+    view.slider = { object: slider, guides, partId: part.id }
+    this.solid(slider, rackGeometry(teeth), this.plastic(view, part.color, { roughness: 0.42 }), y)
+    this.touchShape(view, slider, part.id, rackTouchGeometry(teeth), y)
+
+    const halo = new THREE.Mesh(
+      rackHaloGeometry(teeth),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, depthWrite: false }),
+    )
+    halo.position.y = height - 0.18
+    halo.visible = false
+    slider.add(halo)
+    view.halo = halo
+
+    for (const side of [-1, 1]) {
+      const guide = this.solid(guides, rackGuideGeometry(), STEEL, y)
+      guide.position.x = side * RACK_GUIDE_SPREAD
+      const underside = height - 0.28
+      if (underside <= 0.1) continue
+      const stand = this.solid(guides, standGeometry(underside), BLACK)
+      stand.position.set(side * RACK_GUIDE_SPREAD, 0, RACK_BACK + RACK_POST_OFFSET)
+      const arm = this.solid(guides, rackArmGeometry(RACK_POST_OFFSET + 0.2), BLACK, underside + 0.06)
+      arm.position.x = side * RACK_GUIDE_SPREAD
+      arm.position.z = RACK_BACK + RACK_POST_OFFSET / 2 + 0.05
+    }
   }
 
   private buildCrank(view: PartView, assembly: Assembly, part: PlacedPart): void {
@@ -382,9 +485,9 @@ export class PartViews {
    * Bandeirinha em cima da peça-alvo da lição. É o "faça ESTA girar" —
    * mais claro para uma criança do que qualquer texto.
    */
-  private addFlag(view: PartView, part: PlacedPart): void {
+  private addFlag(view: PartView, part: PlacedPart, parent: THREE.Object3D): void {
     const top = Math.max(...part.wheels.map((w) => w.height)) + SHAFT_TIP
-    const pole = this.solid(view.root, new THREE.CylinderGeometry(0.05, 0.05, 1.6, 12), STEEL, top + 0.8)
+    const pole = this.solid(parent, new THREE.CylinderGeometry(0.05, 0.05, 1.6, 12), STEEL, top + 0.8)
     pole.receiveShadow = false
 
     const shape = new THREE.Shape()
@@ -393,13 +496,35 @@ export class PartViews {
     shape.lineTo(0, 0.6)
     shape.closePath()
     const cloth = this.solid(
-      view.root,
+      parent,
       new THREE.ExtrudeGeometry(shape, { depth: 0.04, bevelEnabled: false }),
       this.plastic(view, 0xe8413c, { roughness: 0.8 }),
       top + 0.95,
     )
     cloth.position.x = 0.04
+    // Na cremalheira o mastro vai no corpo, atrás dos dentes.
+    if (part.kind === 'rack') pole.position.z = cloth.position.z = 0.62
   }
+}
+
+const LINK = new THREE.Object3D()
+
+/** Cada elo vai do seu pino até o seguinte. */
+function runChain(chain: NonNullable<PartView['chain']>, angle: number): void {
+  if (chain.shownAt === angle) return
+  chain.shownAt = angle
+  const pins = chainPins(chain.layout, chain.teeth, angle)
+  pins.forEach((pin, i) => {
+    const next = pins[(i + 1) % pins.length]
+    const dx = next.x - pin.x
+    const dz = next.z - pin.z
+    LINK.position.set(pin.x, 0, pin.z)
+    LINK.rotation.y = Math.atan2(-dz, dx)
+    LINK.scale.x = Math.hypot(dx, dz) / TOOTH_PITCH
+    LINK.updateMatrix()
+    chain.links.setMatrixAt(i, LINK.matrix)
+  })
+  chain.links.instanceMatrix.needsUpdate = true
 }
 
 const HIGHLIGHT: Record<HighlightKind, number | null> = {
@@ -412,7 +537,7 @@ const HIGHLIGHT: Record<HighlightKind, number | null> = {
 
 /**
  * Muda quando a geometria da peça precisa ser refeita: andar, dentes ou, no caso
- * da correia, a posição das polias das pontas. A posição da própria peça fica de
+ * da correia e da corrente, a posição das rodas das pontas. A posição da própria peça fica de
  * fora de propósito (ver `place`).
  */
 function signatureOf(assembly: Assembly, part: PlacedPart): string {
@@ -425,16 +550,11 @@ function signatureOf(assembly: Assembly, part: PlacedPart): string {
     part.wheels.map((w) => `${w.kind}:${w.teeth}:${w.radius.toFixed(3)}:${w.height.toFixed(3)}`).join(','),
   ]
 
-  if (part.kind === 'belt' && part.ends) {
-    base.push(String(part.lane ?? 0))
-    for (const id of part.ends) {
-      const end = assembly.parts.get(id)
-      const wheel = end && pulleyWheel(end)
-      base.push(
-        end && wheel
-          ? `${wheel.bodyId},${end.position.x.toFixed(4)},${end.position.z.toFixed(4)},${wheel.radius},${wheel.height}`
-          : 'x',
-      )
+  if (isLink(part)) {
+    base.push(String(part.lane ?? ''))
+    for (const { part: end, wheel } of linkEnds(assembly, part) ?? []) {
+      const { x, z } = end.position
+      base.push(`${wheel.bodyId},${x.toFixed(4)},${z.toFixed(4)},${wheel.radius},${wheel.height}`)
     }
   }
 
