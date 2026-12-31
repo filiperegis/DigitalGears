@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { TABLE_HALF, type ThemeId } from '../config'
 import { CameraRig, type Insets } from './CameraRig'
 import { SCENERIES } from './themes'
-import { discard, type Scenery } from './themes/kit'
+import { discard, type Scenery, type Stage } from './themes/kit'
 
 /** Maior passo de tempo aceito num frame — evita salto ao voltar de outra aba. */
 const MAX_DELTA = 1 / 20
@@ -27,6 +27,11 @@ export class SceneManager {
 
   /** Pontos que a máquina montada ocupa; quem sabe disso é o Workshop. */
   machinePoints: () => THREE.Vector3[] = () => []
+
+  private readonly stage: Stage = {
+    camera: this.rig.camera,
+    ceiling: () => this.machinePoints().reduce((top, point) => Math.max(top, point.y), 0),
+  }
 
   constructor(
     private readonly container: HTMLElement,
@@ -93,6 +98,11 @@ export class SceneManager {
     this.sun.intensity = scenery.sun.intensity
   }
 
+  /** Só para testes: não espera o acaso para mostrar um acontecimento raro do tema. */
+  surprise(name: string): boolean {
+    return this.scenery?.surprise?.(name, this.stage) ?? false
+  }
+
   addFrameListener(listener: (dt: number) => void): void {
     this.onFrame.push(listener)
   }
@@ -104,7 +114,7 @@ export class SceneManager {
       const dt = Math.min((now - this.lastTime) / 1000, MAX_DELTA)
       this.lastTime = now
       for (const listener of this.onFrame) listener(dt)
-      this.scenery?.update?.(now / 1000)
+      this.scenery?.update?.(now / 1000, this.stage)
       this.rig.update(dt)
       this.renderer.render(this.scene, this.rig.camera)
     }

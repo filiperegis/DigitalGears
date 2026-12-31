@@ -141,6 +141,16 @@ Quase tudo é gerado por código. As exceções são as fotos do Espaço, em
 | `galaxia-sombrero` | PIA15226, Hubble | NASA/STScI/AURA |
 | `nebulosa` | Carina, James Webb | NASA/ESA/CSA/STScI |
 
+### Visitantes do Espaço
+
+De vez em quando um cometa, a Sputnik ou um astronauta cruza a mesa por cima
+([visitantes.ts](src/scene/themes/visitantes.ts)). A raridade é proposital: a espera é
+sorteada, de 3 a 30 minutos (11 em média), só conta com o tema aberto na tela, e nada na
+interface anuncia a visita. O caminho é traçado na hora, dentro do que a câmera está
+mostrando e acima da peça mais alta.
+
+Para não esperar, em dev: `__dg.workshop.scene.surprise('cometa')` (ou `'sputnik'`, `'astronauta'`).
+
 ## Máquinas prontas
 
 Ficam em [sets.ts](src/sets/sets.ts), descritas por relações ("engrenada nesta, a 90°") e

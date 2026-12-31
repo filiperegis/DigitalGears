@@ -12,7 +12,16 @@ export interface Scenery {
   /** Força da luz ambiente, a que os metais refletem. */
   ambient: number
   /** Movimento do cenário, com o tempo em segundos. */
-  update?(time: number): void
+  update?(time: number, stage: Stage): void
+  /** Só para testes: provoca agora um acontecimento que seria raro. */
+  surprise?(name: string, stage: Stage): boolean
+}
+
+/** O que o cenário pode saber do que está acontecendo na mesa. */
+export interface Stage {
+  camera: THREE.PerspectiveCamera
+  /** Altura da peça mais alta. */
+  ceiling(): number
 }
 
 /** Metade do lado do tampo: um pouco além da área em que cabem peças. */

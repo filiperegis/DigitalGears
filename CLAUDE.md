@@ -35,6 +35,8 @@ O uso principal é um **iPad Mini (A17 Pro) no dedo**; o computador é secundár
 - Tema (`src/scene/themes/`): superfície em y = 0; nada acima dela sobre a mesa, e nas laterais só
   nos cantos, porque a cremalheira passa da borda. O relevo perto da mesa fica abaixo da linha da
   câmera mais baixa. Material do cenário é o `matte` de `kit.ts`; o das peças pesa demais na tela cheia.
+- Visitantes do Espaço (`visitantes.ts`) são a exceção que voa sobre a mesa: pequenos, raros e sem
+  aviso na tela. Não aumente a frequência nem anuncie; a graça é a pessoa esquecer deles.
 - Máquina pronta (`src/sets/sets.ts`): número citado na pergunta ou resposta precisa de teste. Um
   8▸24 encostado num 24▸8 no mesmo andar trava, porque os dois pares de rodas se tocam.
 - Mudou o formato de `SavedBuild`? Há máquinas salvas no iPad: mantenha a leitura do antigo.
