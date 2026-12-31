@@ -7,10 +7,14 @@ export interface Scenery {
   /** A mesa tem a superfície em y = 0 e o tampo cobre ±TABLE_EDGE. */
   group: THREE.Group
   background: THREE.Color
-  fog?: THREE.Fog
+  fog?: THREE.Fog | THREE.FogExp2
   sun: { color: number; intensity: number }
   /** Força da luz ambiente, a que os metais refletem. */
   ambient: number
+  /** Panorama que os metais refletem no lugar da sala neutra. */
+  environment?: THREE.Texture
+  /** Cenário com fotos: a cena só troca quando elas chegam, para não piscar vazio. */
+  ready?: Promise<void>
   /** Movimento do cenário, com o tempo em segundos. */
   update?(time: number, stage: Stage): void
   /** Só para testes: provoca agora um acontecimento que seria raro. */
@@ -87,6 +91,31 @@ export function paint(px: number, draw: (ctx: CanvasRenderingContext2D, px: numb
   texture.colorSpace = THREE.SRGBColorSpace
   texture.anisotropy = 8
   return texture
+}
+
+/** Arquivos de um cenário que só pode aparecer inteiro. */
+export class Files {
+  private readonly loader = new THREE.TextureLoader()
+  private readonly waiting: Array<Promise<void>> = []
+
+  photo(url: string): THREE.Texture {
+    let texture!: THREE.Texture
+    // Arquivo que falhou não segura o tema: ele aparece sem aquela foto.
+    this.waiting.push(new Promise((done) => (texture = this.loader.load(url, () => done(), undefined, () => done()))))
+    texture.colorSpace = THREE.SRGBColorSpace
+    texture.anisotropy = 8
+    return texture
+  }
+
+  async binary(url: string): Promise<ArrayBuffer> {
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`${url}: ${response.status}`)
+    return response.arrayBuffer()
+  }
+
+  async all(): Promise<void> {
+    await Promise.all(this.waiting)
+  }
 }
 
 const loader = new THREE.TextureLoader()
@@ -352,7 +381,8 @@ export function discard(root: THREE.Object3D): void {
     if (object instanceof THREE.InstancedMesh) object.dispose()
     object.geometry.dispose()
     for (const material of [object.material].flat() as THREE.Material[]) {
-      for (const value of Object.values(material)) if (value instanceof THREE.Texture) value.dispose()
+      const extras = Object.values(material.userData)
+      for (const value of [...Object.values(material), ...extras]) if (value instanceof THREE.Texture) value.dispose()
       if (material instanceof THREE.ShaderMaterial) {
         for (const { value } of Object.values(material.uniforms)) if (value instanceof THREE.Texture) value.dispose()
       }

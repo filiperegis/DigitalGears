@@ -116,7 +116,12 @@ export function gearOutline(teeth: number, flankSamples = 6): THREE.Vector2[] {
 // ---------------------------------------------------------------------------
 
 /** Extruda um contorno e o deita na mesa, centrado na altura 0. */
-function slab(shape: THREE.Shape, thickness: number, bevel: number): THREE.BufferGeometry {
+function slab(
+  shape: THREE.Shape,
+  thickness: number,
+  bevel: number,
+  detail = { bevelSegments: 2, curveSegments: 32 },
+): THREE.BufferGeometry {
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth: thickness - bevel * 2,
     bevelEnabled: bevel > 0,
@@ -124,8 +129,7 @@ function slab(shape: THREE.Shape, thickness: number, bevel: number): THREE.Buffe
     bevelSize: bevel,
     // O chanfro come o material em vez de engordar o dente.
     bevelOffset: -bevel,
-    bevelSegments: 2,
-    curveSegments: 32,
+    ...detail,
   })
   // +Z vira +Y, então girar o corpo em torno de +Y gira a roda no próprio plano.
   geometry.translate(0, 0, -thickness / 2 + bevel)
@@ -457,7 +461,9 @@ export function chainLinkGeometry(): THREE.BufferGeometry {
       shape.absarc(from, 0, r, Math.PI / 2, Math.PI * 1.5, false)
       shape.absarc(to, 0, r, -Math.PI / 2, Math.PI / 2, false)
       shape.closePath()
-      return slab(shape, 0.055, 0.012)
+      // São dezenas de elos pequenos na tela, e cada um é desenhado duas vezes por
+      // causa da sombra: com o detalhe das rodas, uma corrente pesa mais que o resto.
+      return slab(shape, 0.055, 0.012, { bevelSegments: 1, curveSegments: 12 })
     }
     const middle = TOOTH_PITCH / 2
     const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.12, 0.12, 0.7, 14)]

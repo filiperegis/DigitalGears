@@ -130,8 +130,8 @@ Oficina, Espaço, Castelo e Fundo do mar. Cada tema é uma função que devolve 
 `Scenery` ([kit.ts](src/scene/themes/kit.ts)): a mesa, o cenário, a luz e o que se move.
 O modelo não sabe que temas existem, então trocar de tema não mexe na máquina.
 
-Quase tudo é gerado por código. As exceções são as fotos do Espaço, em
-[src/assets/temas](src/assets/temas), reduzidas e com as bordas esmaecidas:
+Oficina e Fundo do mar são gerados por código. Espaço e Castelo usam fotos, guardadas em
+[src/assets/temas](src/assets/temas). As do Espaço foram reduzidas e têm as bordas esmaecidas:
 
 | Arquivo | Origem | Crédito |
 |---|---|---|
@@ -140,6 +140,36 @@ Quase tudo é gerado por código. As exceções são as fotos do Espaço, em
 | `galaxia-barrada`, `galaxia-rodamoinho`, `galaxia-espiral` | Hubble: GSFC e002154, e001925 e NGC 4639 | NASA/ESA/STScI |
 | `galaxia-sombrero` | PIA15226, Hubble | NASA/STScI/AURA |
 | `nebulosa` | Carina, James Webb | NASA/ESA/CSA/STScI |
+
+### Castelo
+
+O vale existe: é Ricken, na Suíça. O castelo é geometria com fotos de pedra por cima
+([castelo.ts](src/scene/themes/castelo.ts)); o vale é foto aérea sobre relevo medido
+([vale.ts](src/scene/themes/vale.ts)); a água é um shader ([fosso.ts](src/scene/themes/fosso.ts)).
+
+| Arquivos em `castelo/` | Origem | Licença |
+|---|---|---|
+| `terreno`, `relevo.bin`, `arvores.bin` | SWISSIMAGE, swissALTI3D, swissSURFACE3D e swissALTIRegio | © swisstopo, uso livre com citação da fonte |
+| `muralha`, `patio` e seus relevos, `madeira`, `grama` | Poly Haven: sandstone_blocks_05, floor_tiles_02, weathered_planks, leafy_grass | CC0 |
+| `ceu`, `reflexo` | Poly Haven: clarens_midday | CC0 |
+| `arvore-pinheiro`, `arvore-folhosa` | Poly Haven: fir_tree_01 e jacaranda_tree, renderizadas em 96 vistas | CC0 |
+
+A citação do swisstopo é obrigatória e aparece na tela de temas.
+
+Como os dados do vale foram preparados, para quem precisar refazê-los:
+
+- Centro em E 2720837, N 1235546 (LV95), 1 unidade = 4 m, girado para as sombras da foto
+  caírem para o mesmo lado que as da cena. **Mudar a posição do sol em `SceneManager` desalinha as duas.**
+- `terreno` e `relevo.bin` estão em coordenadas polares: a horizontal é o ângulo e a vertical é o
+  raio em escala logarítmica, de 22 a 2500 unidades. `relevo.bin` tem 150 anéis × 384 setores em
+  `int16`, em 1/40 de unidade.
+- `arvores.bin` tem sete `int16` por árvore: x, y, z (1/50 de unidade), altura (1/100) e a cor da
+  copa na foto. A posição e a altura são as das árvores de verdade; perto da muralha elas foram
+  encurtadas para não tapar a mesa.
+- Casas e asfalto foram trocados por prado e terra batida.
+
+O tema soma 4,8 MB, que o PWA baixa na instalação. Enquanto as fotos carregam, o cenário
+anterior continua na tela (`Scenery.ready`).
 
 ### Visitantes do Espaço
 

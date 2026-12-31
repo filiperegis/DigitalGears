@@ -112,3 +112,8 @@ it('guia e elo são malhas válidas', () => {
     expect([...geometry.attributes.position.array].every(Number.isFinite)).toBe(true)
   }
 })
+
+it('o elo da corrente é leve, porque uma máquina tem dezenas deles', () => {
+  const { index, attributes } = chainLinkGeometry()
+  expect((index?.count ?? attributes.position.count) / 3).toBeLessThan(2000)
+})

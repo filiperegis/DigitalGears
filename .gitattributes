@@ -1,0 +1,2 @@
+# Sem isto o Git confunde o relevo do Castelo com texto e troca bytes no Windows.
+*.bin binary

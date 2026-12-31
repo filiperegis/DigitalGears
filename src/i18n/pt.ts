@@ -143,11 +143,11 @@ export const t = {
     descricoes: {
       oficina: 'A bancada de madeira',
       espaco: 'Um pedaço de Plutão entre galáxias',
-      castelo: 'O pátio no alto da muralha',
+      castelo: 'Uma muralha num vale da Suíça',
       mar: 'Um templo afundado e seus peixes',
     },
     creditos:
-      'As fotos do Espaço são de verdade. Plutão e a lua Caronte: sonda New Horizons (NASA, Johns Hopkins APL, Southwest Research Institute). Galáxias e nebulosa: telescópios Hubble e James Webb (NASA, ESA, CSA, STScI).',
+      'As fotos do Espaço são de verdade. Plutão e a lua Caronte: sonda New Horizons (NASA, Johns Hopkins APL, Southwest Research Institute). Galáxias e nebulosa: telescópios Hubble e James Webb (NASA, ESA, CSA, STScI). O vale do Castelo também existe: fica em Ricken, na Suíça (foto aérea e relevo: © swisstopo). Pedras, madeira, céu e árvores do Castelo: fotos e modelos do Poly Haven.',
   },
 
   dicas: {

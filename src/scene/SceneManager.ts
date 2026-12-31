@@ -19,6 +19,9 @@ export class SceneManager {
   private readonly sun = new THREE.DirectionalLight()
   private scenery: Scenery | null = null
   private theme: ThemeId | null = null
+  private room: THREE.Texture | null = null
+  private surroundings: THREE.WebGLRenderTarget | null = null
+  private disposed = false
   private frame = 0
   private lastTime = 0
   private framing: Framing = null
@@ -59,7 +62,7 @@ export class SceneManager {
     // gerada por código, sem arquivo para baixar.
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     const room = new RoomEnvironment()
-    this.scene.environment = pmrem.fromScene(room, 0.03).texture
+    this.room = pmrem.fromScene(room, 0.03).texture
     room.dispose()
     pmrem.dispose()
 
@@ -84,18 +87,41 @@ export class SceneManager {
   setTheme(theme: ThemeId): void {
     if (theme === this.theme) return
     this.theme = theme
+    const scenery = SCENERIES[theme]()
+    if (!scenery.ready) return this.showScenery(scenery)
+    // Enquanto as fotos chegam, continua o cenário de antes (ou só a cor de fundo).
+    if (!this.scenery) this.scene.background = scenery.background
+    void scenery.ready.then(() => {
+      if (this.theme === theme && !this.disposed) this.showScenery(scenery)
+      else discardScenery(scenery)
+    })
+  }
+
+  private showScenery(scenery: Scenery): void {
     if (this.scenery) {
       this.scene.remove(this.scenery.group)
-      discard(this.scenery.group)
+      discardScenery(this.scenery)
     }
-    const scenery = SCENERIES[theme]()
     this.scenery = scenery
     this.scene.add(scenery.group)
     this.scene.background = scenery.background
     this.scene.fog = scenery.fog ?? null
+    this.reflect(scenery.environment)
     this.scene.environmentIntensity = scenery.ambient
     this.sun.color.set(scenery.sun.color)
     this.sun.intensity = scenery.sun.intensity
+  }
+
+  /** O que os metais refletem: o panorama do tema ou a sala neutra. */
+  private reflect(panorama: THREE.Texture | undefined): void {
+    this.surroundings?.dispose()
+    this.surroundings = null
+    if (panorama) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer)
+      this.surroundings = pmrem.fromEquirectangular(panorama)
+      pmrem.dispose()
+    }
+    this.scene.environment = this.surroundings?.texture ?? this.room
   }
 
   /** Só para testes: não espera o acaso para mostrar um acontecimento raro do tema. */
@@ -182,10 +208,17 @@ export class SceneManager {
   dispose(): void {
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
-    if (this.scenery) discard(this.scenery.group)
+    this.disposed = true
+    if (this.scenery) discardScenery(this.scenery)
+    this.surroundings?.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
+}
+
+function discardScenery(scenery: Scenery): void {
+  discard(scenery.group)
+  scenery.environment?.dispose()
 }
 
 function rectangle(x: number, z: number, halfX: number, halfZ: number): THREE.Vector3[] {

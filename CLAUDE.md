@@ -35,6 +35,10 @@ O uso principal é um **iPad Mini (A17 Pro) no dedo**; o computador é secundár
 - Tema (`src/scene/themes/`): superfície em y = 0; nada acima dela sobre a mesa, e nas laterais só
   nos cantos, porque a cremalheira passa da borda. O relevo perto da mesa fica abaixo da linha da
   câmera mais baixa. Material do cenário é o `matte` de `kit.ts`; o das peças pesa demais na tela cheia.
+- Castelo (`castelo.ts`, `vale.ts`, `fosso.ts`): cenário com foto usa `Files` e `ready`, senão pisca vazio
+  ao trocar de tema. As sombras do vale estão na foto e seguem o sol de `SceneManager`: não mova o sol.
+  O crédito ao swisstopo em `temas.creditos` é obrigação da licença. Muro ou torre mudou de tamanho?
+  O reflexo na água é calculado a partir de `moat({ wall, tower, … })`.
 - Visitantes do Espaço (`visitantes.ts`) são a exceção que voa sobre a mesa: pequenos, raros e sem
   aviso na tela. Não aumente a frequência nem anuncie; a graça é a pessoa esquecer deles.
 - Máquina pronta (`src/sets/sets.ts`): número citado na pergunta ou resposta precisa de teste. Um

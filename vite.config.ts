@@ -25,7 +25,9 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,mp3}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,bin,mp3}'],
+        // A foto do vale do castelo passa um pouco do limite padrão de 2 MB.
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         cleanupOutdatedCaches: true,
       },
       manifest: {
