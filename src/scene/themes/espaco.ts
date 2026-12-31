@@ -7,7 +7,7 @@ import caronte from '../../assets/temas/caronte.webp'
 import nebulosa from '../../assets/temas/nebulosa.webp'
 import plutao from '../../assets/temas/plutao.webp'
 import { backdrop, clayMaterial, fbm, noise, photo, seeded, slab, TABLE_EDGE, type Scenery } from './kit'
-import { Visitors, type VisitorId } from './visitantes'
+import { spaceVisitors } from './visitantes-espaco'
 
 const SKY = 300
 /** Inclinação da Via Láctea: ela passa por baixo da mesa, onde a câmera olha. */
@@ -54,7 +54,7 @@ export function espaco(): Scenery {
   moon.renderOrder = -6
   group.add(moon)
 
-  const visitors = new Visitors()
+  const visitors = spaceVisitors()
   group.add(visitors.group)
 
   const twinkle = (stars.material as THREE.ShaderMaterial).uniforms.time
@@ -67,7 +67,7 @@ export function espaco(): Scenery {
       twinkle.value = time
       visitors.update(time, stage)
     },
-    surprise: (name, stage) => visitors.send(name as VisitorId, stage),
+    surprise: (name, stage) => visitors.send(name as 'cometa', stage),
   }
 }
 

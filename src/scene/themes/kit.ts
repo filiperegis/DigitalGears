@@ -19,6 +19,8 @@ export interface Scenery {
   update?(time: number, stage: Stage): void
   /** Só para testes: provoca agora um acontecimento que seria raro. */
   surprise?(name: string, stage: Stage): boolean
+  /** Solta o que não está pendurado em `group`. */
+  dispose?(): void
 }
 
 /** O que o cenário pode saber do que está acontecendo na mesa. */
@@ -215,6 +217,18 @@ export class Clay {
   }
 }
 
+/** Barra de pontas redondas de `a` até `b`. */
+export function rod(clay: Clay, a: THREE.Vector3, b: THREE.Vector3, radius: number, color: string): void {
+  const line = b.clone().sub(a)
+  const turn = new THREE.Euler().setFromQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), line.clone().normalize()),
+  )
+  clay.add(new THREE.CapsuleGeometry(radius, line.length(), 5, 12), color, {
+    at: a.clone().add(b).divideScalar(2).toArray(),
+    turn: [turn.x, turn.y, turn.z],
+  })
+}
+
 /**
  * Material do cenário. Bem mais leve que o das peças, porque cobre a tela inteira:
  * não reflete o ambiente, só soma uma claridade fixa para a sombra não ficar preta.
@@ -235,86 +249,61 @@ export function clayMaterial(): THREE.MeshLambertMaterial {
   return matte({ vertexColors: true, flatShading: true })
 }
 
-/** Espalha cópias de uma forma. Uma única chamada de desenho para todas. */
-export function scatter(
-  geometry: THREE.BufferGeometry,
-  material: THREE.Material,
-  places: Array<{ x: number; y: number; z: number; scale: number; turn: number }>,
-): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geometry, material, places.length)
-  const dummy = new THREE.Object3D()
-  places.forEach(({ x, y, z, scale, turn }, i) => {
-    dummy.position.set(x, y, z)
-    dummy.rotation.set(0, turn, 0)
-    dummy.scale.setScalar(scale)
-    dummy.updateMatrix()
-    mesh.setMatrixAt(i, dummy.matrix)
-  })
-  return mesh
+/**
+ * Bloco de quinas quebradas com 44 triângulos. São centenas nos muros, e a normal
+ * emendada entre as faces faz a quina parecer arredondada.
+ */
+export function chamferedBox(width: number, height: number, depth: number, cut: number): THREE.BufferGeometry {
+  const half = [width / 2, height / 2, depth / 2]
+  const position: number[] = []
+  const normal: number[] = []
+  // Cada quina vira três vértices, um por face: `axis` é a face a que ele pertence.
+  const corner = (signs: number[], axis: number) => {
+    position.push(...signs.map((sign, i) => sign * (half[i] - (i === axis ? 0 : cut))))
+    normal.push(...signs.map((sign, i) => (i === axis ? sign : 0)))
+  }
+  const triangle = (...points: Array<[number[], number]>) => {
+    const p = points.map(([signs, axis]) => new THREE.Vector3(...signs.map((s, i) => s * (half[i] - (i === axis ? 0 : cut)))))
+    const outward = p[1].clone().sub(p[0]).cross(p[2].clone().sub(p[0])).dot(p[0].clone().add(p[1]).add(p[2]))
+    for (const [signs, axis] of outward > 0 ? points : [points[0], points[2], points[1]]) corner(signs, axis)
+  }
+  const signs = (axis: number, a: number, u: number, v: number) => {
+    const s = [0, 0, 0]
+    s[axis] = a
+    s[(axis + 1) % 3] = u
+    s[(axis + 2) % 3] = v
+    return s
+  }
+  for (let axis = 0; axis < 3; axis++) {
+    const next = (axis + 1) % 3
+    for (const a of [-1, 1]) {
+      const [p, q, r, s] = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => signs(axis, a, u, v))
+      triangle([p, axis], [q, axis], [r, axis])
+      triangle([p, axis], [r, axis], [s, axis])
+      for (const b of [-1, 1]) {
+        const [low, high] = [signs(axis, a, b, -1), signs(axis, a, b, 1)]
+        triangle([low, axis], [high, axis], [high, next])
+        triangle([low, axis], [high, next], [low, next])
+      }
+    }
+  }
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+    const c = [x, y, z]
+    triangle([c, 0], [c, 1], [c, 2])
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((position.length / 3) * 2), 2))
+  return geometry
 }
 
 // -- terreno e céu ---------------------------------------------------------------
 
-/**
- * Chão em volta da mesa. Perto dela os anéis são quase quadrados, para o relevo
- * acompanhar a forma da mesa; longe, viram círculos.
- *
- * @param height altura em (x, z); `s` é a distância até a mesa medida nesses anéis
+/*
+ * O chão é medido em anéis em volta da mesa: perto dela eles são quase
+ * quadrados, para acompanhar a forma do tampo; longe, viram círculos.
  */
-export function terrain(
-  outer: number,
-  height: (x: number, z: number, s: number) => number,
-  color: (x: number, y: number, z: number, s: number, slope: number) => THREE.Color,
-  detail = { rings: 76, sectors: 168 },
-): THREE.BufferGeometry {
-  const { rings, sectors } = detail
-  const point = (ring: number, sector: number) => {
-    const s = outer * Math.pow(ring / rings, 1.7)
-    const angle = ((sector + (ring % 2) / 2) / sectors) * Math.PI * 2
-    const { x, z } = onRing(s, angle)
-    return new THREE.Vector3(x, height(x, z, s), z)
-  }
-
-  const positions: number[] = []
-  const colors: number[] = []
-  const [ab, ac, normal, middle] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
-  const face = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
-    normal.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a)).normalize()
-    middle.copy(a).add(b).add(c).divideScalar(3)
-    const slope = 1 - Math.abs(normal.y)
-    const s = ringOf(middle.x, middle.z)
-    const tint = color(middle.x, middle.y, middle.z, s, slope)
-    for (const p of [a, b, c]) {
-      positions.push(p.x, p.y, p.z)
-      // De perto a cor muda dentro da face: a margem não vira um serrote.
-      const { r, g, b: blue } = s < 40 ? color(p.x, p.y, p.z, s, slope) : tint
-      colors.push(r, g, blue)
-    }
-  }
-
-  let inner = Array.from({ length: sectors }, (_, i) => point(1, i))
-  for (let ring = 2; ring <= rings; ring++) {
-    const next = Array.from({ length: sectors }, (_, i) => point(ring, i))
-    for (let i = 0; i < sectors; i++) {
-      const j = (i + 1) % sectors
-      // As fileiras são desencontradas: a diagonal muda de lado a cada anel.
-      if (ring % 2 === 1) {
-        face(inner[i], next[j], next[i])
-        face(inner[i], inner[j], next[j])
-      } else {
-        face(inner[i], inner[j], next[i])
-        face(inner[j], next[j], next[i])
-      }
-    }
-    inner = next
-  }
-
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-  geometry.computeVertexNormals()
-  return geometry
-}
 
 /** Quanto o anel `s` é quadrado: 1 junto da mesa, 0 longe. */
 function squareness(s: number): number {
@@ -339,28 +328,6 @@ export function ringOf(x: number, z: number): number {
   let s = r
   for (let i = 0; i < 6; i++) s *= r / stretch(s, angle)
   return s
-}
-
-/** Céu em degradê. `colors` vai de baixo para cima, cada cor com a sua altura (-1 a 1). */
-export function skyDome(radius: number, colors: Array<[number, THREE.ColorRepresentation]>): THREE.Mesh {
-  const geometry = new THREE.SphereGeometry(radius, 32, 24)
-  const position = geometry.getAttribute('position')
-  const stops = colors.map(([y, color]) => ({ y, color: new THREE.Color(color) }))
-  const tints = new Float32Array(position.count * 3)
-  const tint = new THREE.Color()
-  for (let i = 0; i < position.count; i++) {
-    const y = position.getY(i) / radius
-    const above = stops.findIndex((stop) => stop.y >= y)
-    if (above === -1) tint.copy(stops[stops.length - 1].color)
-    else if (above === 0) tint.copy(stops[0].color)
-    else {
-      const [a, b] = [stops[above - 1], stops[above]]
-      tint.lerpColors(a.color, b.color, (y - a.y) / (b.y - a.y))
-    }
-    tints.set([tint.r, tint.g, tint.b], i * 3)
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(tints, 3))
-  return backdrop(geometry, new THREE.MeshBasicMaterial({ vertexColors: true }))
 }
 
 /** Céu: visível por dentro, sem névoa e desenhado só onde nada opaco o cobre. */

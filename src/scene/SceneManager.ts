@@ -58,13 +58,13 @@ export class SceneManager {
   }
 
   private setupLights(): void {
-    // O aço dos eixos só parece aço se tiver um ambiente para refletir. A sala é
-    // gerada por código, sem arquivo para baixar.
-    const pmrem = new THREE.PMREMGenerator(this.renderer)
-    const room = new RoomEnvironment()
-    this.room = pmrem.fromScene(room, 0.03).texture
-    room.dispose()
-    pmrem.dispose()
+    this.furnish()
+    // O iPad pode apagar a memória de vídeo com o app em segundo plano. O three refaz
+    // as texturas, mas não o que foi calculado nela: sem isto a sombra voltaria preta.
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.furnish()
+      this.reflect(this.scenery?.environment)
+    })
 
     const key = this.sun
     key.position.set(8, 16, 10)
@@ -81,6 +81,18 @@ export class SceneManager {
     key.shadow.camera.near = 1
     key.shadow.camera.far = 60
     this.scene.add(key)
+  }
+
+  /**
+   * O aço dos eixos só parece aço se tiver um ambiente para refletir. A sala é gerada
+   * por código, sem arquivo para baixar.
+   */
+  private furnish(): void {
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    const room = new RoomEnvironment()
+    this.room = pmrem.fromScene(room, 0.03).texture
+    room.dispose()
+    pmrem.dispose()
   }
 
   /** Troca a mesa e o que existe em volta dela. As peças não são tocadas. */
@@ -219,6 +231,7 @@ export class SceneManager {
 function discardScenery(scenery: Scenery): void {
   discard(scenery.group)
   scenery.environment?.dispose()
+  scenery.dispose?.()
 }
 
 function rectangle(x: number, z: number, halfX: number, halfZ: number): THREE.Vector3[] {

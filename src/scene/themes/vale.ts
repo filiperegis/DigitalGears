@@ -39,6 +39,19 @@ export class Relief {
     return this.heights[ring * SECTORS + (sector % SECTORS)] * HEIGHT_STEP
   }
 
+  /** Altura do chão num ponto qualquer fora do castelo. */
+  heightAt(x: number, z: number): number {
+    const ring = THREE.MathUtils.clamp((Math.log(Math.hypot(x, z) / INNER) / Math.log(OUTER / INNER)) * (RINGS - 1), 0, RINGS - 1.001)
+    const sector = ((Math.atan2(z, x) / (Math.PI * 2) + 1) % 1) * SECTORS
+    const [r, s] = [Math.floor(ring), Math.floor(sector)]
+    const mix = THREE.MathUtils.lerp
+    return mix(
+      mix(this.at(r, s), this.at(r, s + 1), sector - s),
+      mix(this.at(r + 1, s), this.at(r + 1, s + 1), sector - s),
+      ring - r,
+    )
+  }
+
   /** Malha de um trecho dos anéis. `height` decide onde fica cada vértice. */
   mesh(
     from: number,
@@ -169,17 +182,26 @@ const BROADLEAF: TreeKind = { url: folhosa, frame: [1.3, 1.3], mean: [0.227, 0.2
 
 const TREE_FIELDS = 7
 
-export async function trees(files: Files): Promise<THREE.Mesh[]> {
+/** Onde há uma árvore, para quem anda pelo vale desviar. */
+export interface Trunk {
+  x: number
+  z: number
+  height: number
+}
+
+export async function trees(files: Files): Promise<{ meshes: THREE.Mesh[]; trunks: Trunk[] }> {
   const data = new Int16Array(await files.binary(arvoresUrl))
   const pines: number[] = []
   const broadleaves: number[] = []
+  const trunks: Trunk[] = []
   for (let i = 0; i < data.length; i += TREE_FIELDS) {
-    const [x, , z, , r, g] = data.subarray(i, i + TREE_FIELDS)
+    const [x, , z, height, r, g] = data.subarray(i, i + TREE_FIELDS)
+    trunks.push({ x: x / 50, z: z / 50, height: height / 100 })
     // Bosques mistos, com as folhosas onde a foto é mais clara.
     const mix = Math.sin(x * 0.0021 + 1) * Math.sin(z * 0.0017) + (r + g - 175) / 60 + Math.sin(i * 12.9) * 0.5
     ;(mix > 0.35 ? broadleaves : pines).push(i)
   }
-  return [forest(PINE, pines, data, files), forest(BROADLEAF, broadleaves, data, files)]
+  return { meshes: [forest(PINE, pines, data, files), forest(BROADLEAF, broadleaves, data, files)], trunks }
 }
 
 function forest(kind: TreeKind, picks: number[], data: Int16Array, files: Files): THREE.Mesh {

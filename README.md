@@ -130,7 +130,7 @@ Oficina, Espaço, Castelo e Fundo do mar. Cada tema é uma função que devolve 
 `Scenery` ([kit.ts](src/scene/themes/kit.ts)): a mesa, o cenário, a luz e o que se move.
 O modelo não sabe que temas existem, então trocar de tema não mexe na máquina.
 
-Oficina e Fundo do mar são gerados por código. Espaço e Castelo usam fotos, guardadas em
+A Oficina é gerada por código. Os outros três usam fotos, guardadas em
 [src/assets/temas](src/assets/temas). As do Espaço foram reduzidas e têm as bordas esmaecidas:
 
 | Arquivo | Origem | Crédito |
@@ -171,15 +171,51 @@ Como os dados do vale foram preparados, para quem precisar refazê-los:
 O tema soma 4,8 MB, que o PWA baixa na instalação. Enquanto as fotos carregam, o cenário
 anterior continua na tela (`Scenery.ready`).
 
-### Visitantes do Espaço
+### Fundo do mar
 
-De vez em quando um cometa, a Sputnik ou um astronauta cruza a mesa por cima
-([visitantes.ts](src/scene/themes/visitantes.ts)). A raridade é proposital: a espera é
-sorteada, de 3 a 30 minutos (11 em média), só conta com o tema aberto na tela, e nada na
-interface anuncia a visita. O caminho é traçado na hora, dentro do que a câmera está
-mostrando e acima da peça mais alta.
+A mesa é o teto de um templo romano afundado num recife ([mar.ts](src/scene/themes/mar.ts)). O
+mosaico do tampo foi desenhado para o app, pedrinha por pedrinha.
 
-Para não esperar, em dev: `__dg.workshop.scene.surprise('cometa')` (ou `'sputnik'`, `'astronauta'`).
+| Arquivos em `mar/` | Origem | Licença |
+|---|---|---|
+| `recife.bin`: corais e estrela-do-mar | Smithsonian Open Access, exemplares escaneados: Pocillopora nobilis e grandis, Diploria labyrinthiformis, Goniastrea favulus, Pavona cactus, Acropora cervicornis, schmitti e diomedeae, Madrepora formosa, Turbinaria heronensis, Tubastraea tagusensis, Porites mayeri, Linckia laevigata | CC0 |
+| `recife.bin`: pedras e busto | Poly Haven: boulder_01, namaqualand_boulder_03, rock_07, marble_bust_01 | CC0 |
+| `visitantes-mar.bin` | Poly Haven: bronze_whale_statue, bronze_ray_statue | CC0 |
+| `peixes.webp`, `peixes.bin` | iNaturalist, observações 331649034, 142447379, 235686517, 145082812, 235686283 e 100668787 | CC0 |
+| `areia`, `marmore` e seus relevos, `crosta` | Poly Haven: aerial_beach_01, marble_rock_01, coral_ground_02 | CC0 |
+| `mosaico` e seu relevo, `causticas`, `gorgonia` | gerados para o app | |
+
+- **Luz** ([agua.ts](src/scene/themes/agua.ts)): a rede de luz das ondas, a sombra do cenário e o
+  azul que apaga primeiro o vermelho ficam num trecho de GLSL que todos os materiais do mar usam.
+  A sombra do que não se mexe é desenhada uma vez só, quando o tema abre.
+- **Recife** ([recife.ts](src/scene/themes/recife.ts)): cada `.bin` começa com o tamanho de um índice
+  em JSON, o índice e os dados. As malhas são juntadas em 14 fatias em volta da mesa, com uma versão
+  leve para quando a câmera está longe.
+- **Peixes** ([peixes.ts](src/scene/themes/peixes.ts)): a foto é a pele e `peixes.bin` guarda a
+  espessura do corpo em cada ponto; o nado é feito no vertex shader.
+
+O tema soma 3,3 MB.
+
+### Visitantes
+
+De vez em quando alguém passa. O motor é [visitantes.ts](src/scene/themes/visitantes.ts), igual para
+os três temas:
+
+| Tema | Quem | Nome para `surprise` |
+|---|---|---|
+| Espaço | cometa, Sputnik, astronauta | `cometa`, `sputnik`, `astronauta` |
+| Fundo do mar | baleia-jubarte, arraia-manta, minissubmarino | `baleia`, `arraia`, `submarino` |
+| Castelo | dragão, tropa romana | `dragao`, `legiao` |
+
+A raridade é proposital: a espera é sorteada, de 3 a 30 minutos (11 em média), só conta com o tema
+aberto na tela, e nada na interface anuncia a visita. O caminho de quem voa ou nada é traçado na hora,
+dentro do que a câmera está mostrando e acima da peça mais alta.
+
+A tropa ([legiao.ts](src/scene/themes/legiao.ts)) anda no chão: procura uma reta sem árvore, água nem
+ladeira, que se veja da câmera atual e passe ao lado do castelo sem entrar nele. Se a mesa enche a
+tela, não há reta que sirva e quem passa é o dragão ([dragao.ts](src/scene/themes/dragao.ts)).
+
+Para não esperar, em dev: `__dg.workshop.scene.surprise('dragao')`. Devolve `false` se não há caminho.
 
 ## Máquinas prontas
 

@@ -1,29 +1,14 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { TABLE_HALF } from '../../../config'
-import { CameraRig } from '../../CameraRig'
 import { seeded, type Stage } from '../kit'
-import {
-  MAX_WAIT,
-  MIN_WAIT,
-  Visitors,
-  along,
-  nextVisitor,
-  nextWait,
-  onScreen,
-  planFlight,
-  type VisitorId,
-} from '../visitantes'
+import { MAX_WAIT, MIN_WAIT, along, nextVisitor, nextWait, onScreen, planFlight } from '../visitantes'
+import { spaceVisitors } from '../visitantes-espaco'
+import { stageAt } from './apoio'
+
+type VisitorId = 'cometa' | 'sputnik' | 'astronauta'
 
 const DEG = Math.PI / 180
-
-function stageAt(distance: number, polar: number, azimuth = 0, ceiling = 2, size = [1133, 690]): Stage & { rig: CameraRig } {
-  const rig = new CameraRig()
-  rig.setViewport(size[0], size[1])
-  rig.setInsets({ top: 0, right: 80, bottom: 60, left: 80 })
-  rig.goTo({ x: 0, z: 0, azimuth: azimuth * DEG, polar: polar * DEG, distance }, false)
-  return { rig, camera: rig.camera, ceiling: () => ceiling }
-}
 
 const VIEWS: Array<[string, Stage]> = [
   ['máquina enquadrada', stageAt(27, 38)],
@@ -55,7 +40,7 @@ describe('quando passa um visitante', () => {
     let last: VisitorId | null = null
     let repeats = 0
     for (let i = 0; i < 3000; i++) {
-      const next = nextVisitor(last, random)
+      const next: VisitorId = nextVisitor(Object.keys(seen) as VisitorId[], last, random)
       if (next === last) repeats++
       seen[next]++
       last = next
@@ -90,10 +75,10 @@ describe('por onde passa', () => {
 })
 
 describe('Visitors', () => {
-  const visible = (visitors: Visitors) => visitors.group.children.filter((c) => c.visible)
+  const visible = (visitors: ReturnType<typeof spaceVisitors>) => visitors.group.children.filter((c) => c.visible)
 
   it('em dez horas, passa um de cada vez, com muito sossego entre eles', () => {
-    const visitors = new Visitors(seeded(5))
+    const visitors = spaceVisitors(seeded(5))
     const stage = stageAt(30, 38)
     let quiet = 0
     let before: VisitorId | null = null
@@ -103,7 +88,7 @@ describe('Visitors', () => {
     let wrong = 0
     for (let time = 0; time < 36000; time += 0.1) {
       visitors.update(time, stage)
-      const now = visitors.flying
+      const now = visitors.passing
       if (now) length += 0.1
       else quiet += 0.1
       if (now && !before) {
@@ -126,20 +111,20 @@ describe('Visitors', () => {
   })
 
   it('o tempo com o app fechado não conta', () => {
-    const visitors = new Visitors(seeded(5))
+    const visitors = spaceVisitors(seeded(5))
     const stage = stageAt(30, 38)
     visitors.update(0, stage)
     visitors.update(100000, stage)
-    expect(visitors.flying).toBeNull()
+    expect(visitors.passing).toBeNull()
   })
 
   it('continua pequeno mesmo com a câmera chegando perto, e sempre vai embora', () => {
     const stage = stageAt(50, 38)
-    const visitors = new Visitors(seeded(8))
+    const visitors = spaceVisitors(seeded(8))
     visitors.update(0, stage)
     expect(visitors.send('astronauta', stage)).toBe(true)
     let time = 0
-    while (visitors.flying && time < 200) {
+    while (visitors.passing && time < 200) {
       time += 0.05
       // Alguém persegue o visitante com a câmera o tempo todo.
       const [astronaut] = visible(visitors)
@@ -161,7 +146,7 @@ describe('Visitors', () => {
   it('não projeta nada diferente de números', () => {
     const stage = stageAt(30, 38)
     for (const id of ['cometa', 'sputnik', 'astronauta'] as const) {
-      const visitors = new Visitors(seeded(2))
+      const visitors = spaceVisitors(seeded(2))
       visitors.send(id, stage)
       for (let t = 0; t < 5; t += 0.1) visitors.update(t, stage)
       const { position, quaternion, scale } = visible(visitors)[0]

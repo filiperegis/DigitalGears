@@ -39,8 +39,12 @@ O uso principal é um **iPad Mini (A17 Pro) no dedo**; o computador é secundár
   ao trocar de tema. As sombras do vale estão na foto e seguem o sol de `SceneManager`: não mova o sol.
   O crédito ao swisstopo em `temas.creditos` é obrigação da licença. Muro ou torre mudou de tamanho?
   O reflexo na água é calculado a partir de `moat({ wall, tower, … })`.
-- Visitantes do Espaço (`visitantes.ts`) são a exceção que voa sobre a mesa: pequenos, raros e sem
-  aviso na tela. Não aumente a frequência nem anuncie; a graça é a pessoa esquecer deles.
+- Fundo do mar (`mar.ts`, `agua.ts`, `recife.ts`, `peixes.ts`): material novo do cenário sai de
+  `Water.material`, que já traz luz das ondas, sombra e névoa. A sombra é assada uma vez com o sol de
+  `SceneManager`; o que se move não entra nela. Recife e peixes ficam abaixo de y = -1,5.
+- Visitantes (`visitantes.ts`; Espaço, Mar e Castelo) são a exceção que passa sobre a mesa: pequenos,
+  raros e sem aviso na tela. Não aumente a frequência nem anuncie; a graça é a pessoa esquecer deles.
+  A tropa romana passa ao lado do castelo e nunca o invade.
 - Máquina pronta (`src/sets/sets.ts`): número citado na pergunta ou resposta precisa de teste. Um
   8▸24 encostado num 24▸8 no mesmo andar trava, porque os dois pares de rodas se tocam.
 - Mudou o formato de `SavedBuild`? Há máquinas salvas no iPad: mantenha a leitura do antigo.

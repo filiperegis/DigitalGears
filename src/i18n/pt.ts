@@ -144,10 +144,10 @@ export const t = {
       oficina: 'A bancada de madeira',
       espaco: 'Um pedaço de Plutão entre galáxias',
       castelo: 'Uma muralha num vale da Suíça',
-      mar: 'Um templo afundado e seus peixes',
+      mar: 'Um templo romano afundado num recife',
     },
     creditos:
-      'As fotos do Espaço são de verdade. Plutão e a lua Caronte: sonda New Horizons (NASA, Johns Hopkins APL, Southwest Research Institute). Galáxias e nebulosa: telescópios Hubble e James Webb (NASA, ESA, CSA, STScI). O vale do Castelo também existe: fica em Ricken, na Suíça (foto aérea e relevo: © swisstopo). Pedras, madeira, céu e árvores do Castelo: fotos e modelos do Poly Haven.',
+      'As fotos do Espaço são de verdade. Plutão e a lua Caronte: sonda New Horizons (NASA, Johns Hopkins APL, Southwest Research Institute). Galáxias e nebulosa: telescópios Hubble e James Webb (NASA, ESA, CSA, STScI). O vale do Castelo também existe: fica em Ricken, na Suíça (foto aérea e relevo: © swisstopo). Pedras, madeira, céu e árvores do Castelo: fotos e modelos do Poly Haven. No Fundo do mar, os corais e a estrela-do-mar são de verdade, copiados em 3D pelo museu Smithsonian; os peixes são fotos de mergulhadores do iNaturalist; areia, mármore, pedras e o busto são do Poly Haven.',
   },
 
   dicas: {

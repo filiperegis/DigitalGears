@@ -7,8 +7,9 @@ import patioRelevo from '../../assets/temas/castelo/patio-relevo.webp'
 import patio from '../../assets/temas/castelo/patio.webp'
 import reflexo from '../../assets/temas/castelo/reflexo.webp'
 import { moat, WATER } from './fosso'
-import { Files, noise, paint, seeded, slab, TABLE_EDGE, type Place, type Scenery } from './kit'
+import { chamferedBox, Files, noise, paint, seeded, slab, TABLE_EDGE, type Place, type Scenery } from './kit'
 import { HAZE, land, Relief, sky, trees, valleyFog } from './vale'
+import { castleVisitors } from './visitantes-castelo'
 
 /** Muro: um pouco para fora do tampo, com o caminho da guarda entre os dois. */
 const WALL = 17.6
@@ -64,6 +65,7 @@ export function castelo(): Scenery {
   const sun = new THREE.Vector3(8, 16, 10).normalize()
 
   let flow = (_time: number) => {}
+  let visitors: ReturnType<typeof castleVisitors> | null = null
   const valley = async () => {
     const [relief, wood] = await Promise.all([Relief.load(files), trees(files)])
     const water = moat(relief, files, {
@@ -78,7 +80,8 @@ export function castelo(): Scenery {
       sun,
     })
     flow = water.flow
-    group.add(...land(relief, files), ...wood, water.mesh)
+    visitors = castleVisitors(relief, wood.trunks)
+    group.add(...land(relief, files), ...wood.meshes, water.mesh, visitors.group)
   }
 
   return {
@@ -95,10 +98,12 @@ export function castelo(): Scenery {
       .then(() => {
         rim.needsUpdate = true
       }),
-    update(time) {
+    update(time, stage) {
       flow(time)
       for (const flag of flags) flag.wave(time)
+      visitors?.update(time, stage)
     },
+    surprise: (name, stage) => visitors?.send(name as 'dragao', stage) ?? false,
   }
 }
 
@@ -223,55 +228,6 @@ function weathered(options: THREE.MeshLambertMaterialParameters, wet = false): T
       )
   }
   return material
-}
-
-/**
- * Bloco de quinas quebradas com 44 triângulos. São centenas no castelo, e a normal
- * emendada entre as faces faz a quina parecer arredondada.
- */
-function chamferedBox(width: number, height: number, depth: number, cut: number): THREE.BufferGeometry {
-  const half = [width / 2, height / 2, depth / 2]
-  const position: number[] = []
-  const normal: number[] = []
-  // Cada quina vira três vértices, um por face: `axis` é a face a que ele pertence.
-  const corner = (signs: number[], axis: number) => {
-    position.push(...signs.map((sign, i) => sign * (half[i] - (i === axis ? 0 : cut))))
-    normal.push(...signs.map((sign, i) => (i === axis ? sign : 0)))
-  }
-  const triangle = (...points: Array<[number[], number]>) => {
-    const p = points.map(([signs, axis]) => new THREE.Vector3(...signs.map((s, i) => s * (half[i] - (i === axis ? 0 : cut)))))
-    const outward = p[1].clone().sub(p[0]).cross(p[2].clone().sub(p[0])).dot(p[0].clone().add(p[1]).add(p[2]))
-    for (const [signs, axis] of outward > 0 ? points : [points[0], points[2], points[1]]) corner(signs, axis)
-  }
-  const signs = (axis: number, a: number, u: number, v: number) => {
-    const s = [0, 0, 0]
-    s[axis] = a
-    s[(axis + 1) % 3] = u
-    s[(axis + 2) % 3] = v
-    return s
-  }
-  for (let axis = 0; axis < 3; axis++) {
-    const next = (axis + 1) % 3
-    for (const a of [-1, 1]) {
-      const [p, q, r, s] = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => signs(axis, a, u, v))
-      triangle([p, axis], [q, axis], [r, axis])
-      triangle([p, axis], [r, axis], [s, axis])
-      for (const b of [-1, 1]) {
-        const [low, high] = [signs(axis, a, b, -1), signs(axis, a, b, 1)]
-        triangle([low, axis], [high, axis], [high, next])
-        triangle([low, axis], [high, next], [low, next])
-      }
-    }
-  }
-  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
-    const c = [x, y, z]
-    triangle([c, 0], [c, 1], [c, 2])
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3))
-  geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((position.length / 3) * 2), 2))
-  return geometry
 }
 
 // -- castelo -----------------------------------------------------------------------
